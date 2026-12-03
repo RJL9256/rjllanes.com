@@ -531,11 +531,15 @@ document.addEventListener("pointermove", (e) => {
   const vert = r.height > r.width, ind = bar.querySelector(".tab-ind");
   const w = ((vert ? r.height : r.width) - 12) / TABS.length;
   const pos = vert ? e.clientY - r.top : e.clientX - r.left;
-  const x = Math.max(0, Math.min(w * (TABS.length - 1), pos - 6 - w / 2));
+  // Bubble may overhang the bar by a quarter of its size at either end.
+  // (accounts for the bar's 6px padding and the 1.15× lift so exactly 1/4 of the lifted bubble hangs out)
+  const spill = w * 0.2125 + 6;
+  const x = Math.max(-spill, Math.min(w * (TABS.length - 1) + spill, pos - 6 - w / 2));
   ind.classList.remove("moving");
   ind.classList.add("dragging");
-  ind.style.transform = vert ? `translateY(${x}px)` : `translateX(${x}px)`;
-  const idx = Math.round(x / w);
+  ind.style.transition = "scale .3s cubic-bezier(.3,1.6,.5,1), background .2s";
+  ind.style.translate = vert ? `0 ${x}px` : `${x}px 0`;
+  const idx = Math.max(0, Math.min(TABS.length - 1, Math.round(x / w)));
   if (idx !== drag.idx) {
     drag.idx = idx;
     bar.querySelectorAll(".tab").forEach((t, i) => t.classList.toggle("on", i === idx));
@@ -550,8 +554,9 @@ function endDrag() {
   setTimeout(() => (suppressClick = false), 50);
   const ind = bar.querySelector(".tab-ind");
   ind.classList.remove("dragging");
+  ind.style.transition = "";
   ind.style.setProperty("--i", idx);
-  ind.style.transform = "";
+  ind.style.translate = "";
   setTimeout(() => {
     tab = TABS[idx]; lastTab = tab;
     localStorage.setItem("rjfit-tab", tab);
