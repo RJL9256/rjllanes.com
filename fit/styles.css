@@ -164,13 +164,13 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 .stepper.done { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent); }
 
 /* Floating glass tab bar with a liquid bubble that slides and stretches */
-.tabbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 12px); width: min(calc(100% - 28px), 460px); display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px; border-radius: 99px; z-index: 5; overflow: visible; background: rgba(22, 25, 31, .38); }
+.tabbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 12px); width: min(calc(100% - 28px), 460px); display: grid; grid-template-columns: repeat(var(--n, 5), 1fr); padding: 6px; border-radius: 99px; z-index: 5; overflow: visible; background: rgba(22, 25, 31, .38); }
 :root[data-glass="frosted"] .tabbar { background: rgba(28, 31, 38, .6); }
 .tab { position: relative; z-index: 1; display: grid; justify-items: center; gap: 1px; padding: 7px 0 6px; color: var(--muted); font-size: 10.5px; font-weight: 600; text-align: center; border-radius: 99px; transition: color .3s, transform .2s; }
 .tab.on { color: var(--accent); }
 .tab:active { transform: scale(.9); }
 .tab-ind {
-  position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / 5); border-radius: 99px; z-index: 0;
+  position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / var(--n, 5)); border-radius: 99px; z-index: 0;
   translate: calc(var(--i) * 100%) 0;
   transition: translate .5s cubic-bezier(.22, 1.18, .36, 1), scale .35s cubic-bezier(.3,1.5,.5,1), background .25s;
   will-change: translate, scale;
@@ -258,10 +258,10 @@ dialog .color-row input[type=color] { -webkit-appearance: none; appearance: none
   .card { padding: 22px; }
 
   /* tab bar becomes a floating glass rail on the left */
-  .tabbar { left: 28px; top: 50%; bottom: auto; transform: translateY(-50%); width: 84px; grid-template-columns: 1fr; grid-template-rows: repeat(5, 1fr); border-radius: 42px; }
+  .tabbar { left: 28px; top: 50%; bottom: auto; transform: translateY(-50%); width: 84px; grid-template-columns: 1fr; grid-template-rows: repeat(var(--n, 5), 1fr); border-radius: 42px; }
   .tab { padding: 14px 0 12px; font-size: 11.5px; }
   .tab svg { width: 24px; height: 24px; }
-  .tab-ind { left: 6px; right: 6px; width: auto; top: 6px; bottom: auto; height: calc((100% - 12px) / 5); border-radius: 36px; translate: 0 calc(var(--i) * 100%); }
+  .tab-ind { left: 6px; right: 6px; width: auto; top: 6px; bottom: auto; height: calc((100% - 12px) / var(--n, 5)); border-radius: 36px; translate: 0 calc(var(--i) * 100%); }
   @keyframes blob { 0% { scale: 1 1; } 35% { scale: .86 1.22; } 70% { scale: 1.04 .96; } 100% { scale: 1 1; } }
 
   /* sheets become centered glass dialogs */

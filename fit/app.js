@@ -4,11 +4,13 @@ import { DEFAULT_SETTINGS } from "./seed.js";
 const $ = (s, el = document) => el.querySelector(s);
 const app = $("#app");
 let store;
+const SHOW_FOOD = false; // food is logged in MyFitnessPal for now; set to true to bring the Food tab back
 let tab = localStorage.getItem("rjfit-tab") || "home";
 let logSeg = "weighins";
 let authError = "";
 let rulesHelp = false;
-const TABS = ["home", "log", "food", "train", "supps"];
+const TABS = ["home", "log", ...(SHOW_FOOD ? ["food"] : []), "train", "supps"];
+if (!TABS.includes(tab)) tab = "home";
 let lastTab = localStorage.getItem("rjfit-tab") || "home";
 
 /* ---------- helpers ---------- */
@@ -159,8 +161,8 @@ function render() {
   if (!nav) {
     // First paint (or after the sign-in screen): build the shell once. Later renders only swap the page.
     app.innerHTML = `<main class="view"></main><div class="bg"><i></i><i></i><i></i></div>
-      <nav class="tabbar glass lens"><span class="tab-ind" style="--i:${TABS.indexOf(tab)}"></span>
-      ${TAB_ICONS.map(([id, label, d]) => `<button class="tab" data-tab="${id}" aria-label="${label}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${label}</span></button>`).join("")}
+      <nav class="tabbar glass lens" style="--n:${TABS.length}"><span class="tab-ind" style="--i:${TABS.indexOf(tab)}"></span>
+      ${TAB_ICONS.filter(([id]) => TABS.includes(id)).map(([id, label, d]) => `<button class="tab" data-tab="${id}" aria-label="${label}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${label}</span></button>`).join("")}
       </nav>`;
     nav = app.querySelector(".tabbar");
     lastTab = tab;
@@ -226,10 +228,10 @@ function viewHome(s) {
     ${pageHead("Dashboard", `<button class="icon glass" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>`)}
     ${DEMO ? `<p class="banner glass">Demo mode: saving to this device only.</p>` : ""}
 
-    <section class="card glass" data-tab="food">
-      ${cardHead("Nutrition", `<span class="muted">Today ›</span>`)}
+    ${SHOW_FOOD ? `<section class="card glass" data-tab="food">
+      ${cardHead("Nutrition", '<span class="muted">Today ›</span>')}
       ${rings(eaten, s.macros)}
-    </section>
+    </section>` : ""}
 
     <section class="card glass span2">
       ${cardHead("Weight Trend", `<button class="pill-btn sm ghost" data-act="add-weighin">+ Weigh-in</button>`)}
@@ -240,16 +242,17 @@ function viewHome(s) {
       </div>
     </section>
 
+    <section class="grid2 span2">
+      <button class="card glass tile" data-tab="train"><p class="label">Today</p><p class="mid">${esc(split.focus)}</p><p class="hint">${esc(split.note || "Lift day")}</p></button>
+      <button class="card glass tile" data-tab="supps"><p class="label">Supplements</p><p class="mid">${doneS}<span class="muted">/${s.supps.length}</span></p><div class="bar thin"><span style="width:${pct(doneS, s.supps.length)}%"></span></div></button>
+    </section>
+
     <section class="card glass">
       ${cardHead("Insights &amp; Data", `<span class="muted">Trend weight</span>`)}
       <p class="label">Weight changes</p>
       ${insights(tr)}
     </section>
 
-    <section class="grid2">
-      <button class="card glass tile" data-tab="train"><p class="label">Today</p><p class="mid">${esc(split.focus)}</p><p class="hint">${esc(split.note || "Lift day")}</p></button>
-      <button class="card glass tile" data-tab="supps"><p class="label">Supplements</p><p class="mid">${doneS}<span class="muted">/${s.supps.length}</span></p><div class="bar thin"><span style="width:${pct(doneS, s.supps.length)}%"></span></div></button>
-    </section>
 
     <section class="card glass">
       ${cardHead("Strength goals", `<button class="pill-btn sm ghost" data-act="add-pr">+ PR</button>`)}
@@ -557,17 +560,18 @@ const actions = {
       { name: "goal", label: "Goal weight (lb)", type: "number", value: p.goal, half: true },
       { name: "preCut", label: "Pre-cut (lb)", type: "number", value: p.preCut, half: true },
       { name: "start", label: "Start (lb)", type: "number", value: p.start, half: true },
-      { type: "heading", label: "Daily targets" },
-      { name: "cal", label: "Calories", type: "number", value: m.cal, half: true },
-      { name: "p", label: "Protein (g)", type: "number", value: m.p, half: true },
-      { name: "c", label: "Carbs (g)", type: "number", value: m.c, half: true },
-      { name: "f", label: "Fat (g)", type: "number", value: m.f, half: true },
+      ...(SHOW_FOOD ? [
+        { type: "heading", label: "Daily targets" },
+        { name: "cal", label: "Calories", type: "number", value: m.cal, half: true },
+        { name: "p", label: "Protein (g)", type: "number", value: m.p, half: true },
+        { name: "c", label: "Carbs (g)", type: "number", value: m.c, half: true },
+        { name: "f", label: "Fat (g)", type: "number", value: m.f, half: true }] : []),
       { type: "heading", label: "Strength goals" },
       ...liftFields,
       { name: "eosyDate", label: "End of school year", type: "date", value: s.eosyDate }
     ], (d) => store.saveSettings({
       profile: { ...p, goalLabel: d.goalLabel, preCut: d.preCut, start: d.start, goal: d.goal },
-      macros: { cal: d.cal, p: d.p, c: d.c, f: d.f },
+      macros: SHOW_FOOD ? { cal: d.cal, p: d.p, c: d.c, f: d.f } : m,
       lifts: s.lifts.map((l) => ({ ...l, goalYear: d[`y_${l.id}`], goalEosy: d[`e_${l.id}`] ?? l.goalEosy })),
       eosyDate: d.eosyDate
     }), `<p class="hint">Signed in as ${esc(store.user?.email)}</p>
