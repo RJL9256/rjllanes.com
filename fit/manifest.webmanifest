@@ -1,7 +1,7 @@
 {
-  "name": "RJ Fit",
-  "short_name": "RJ Fit",
-  "description": "Private body recomp tracker",
+  "name": "Gym Tracker",
+  "short_name": "Gym Tracker",
+  "description": "Private gym and body recomp tracker",
   "start_url": "/fit/",
   "scope": "/fit/",
   "display": "standalone",

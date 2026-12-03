@@ -1,6 +1,6 @@
 // Data layer: Firestore when configured, otherwise this device's localStorage (demo mode).
 import { firebaseConfig, OWNER_HASH } from "./firebase-config.js";
-import { DEFAULT_SETTINGS, SEED } from "./seed.js";
+import { DEFAULT_SETTINGS, SEED, IMPORTS, applyImport } from "./seed.js";
 
 export const DEMO = firebaseConfig.apiKey.startsWith("YOUR_");
 const COLS = ["weighins", "prs", "workouts"];
@@ -18,6 +18,15 @@ function localStore() {
     persist();
   }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} }
+  for (const imp of IMPORTS) {
+    const done = db.settings.imports || [];
+    if (done.includes(imp.key)) continue;
+    const { split, adds, updates } = applyImport(imp, { ...DEFAULT_SETTINGS, ...db.settings }, db.workouts);
+    db.settings = { ...db.settings, split, imports: [...done, imp.key] };
+    for (const u of updates) db.workouts = db.workouts.map((w) => (w.id === u.id ? { ...u.data, id: u.id } : w));
+    for (const a of adds) db.workouts.push({ id: uid(), ...a });
+    persist();
+  }
   function emit() { persist(); listeners.forEach((fn) => fn()); }
   return {
     mode: "demo",
@@ -30,6 +39,7 @@ function localStore() {
     async saveSettings(patch) { db.settings = { ...db.settings, ...patch }; emit(); },
     async add(col, data) { db[col].push({ id: uid(), ...data }); emit(); },
     async remove(col, id) { db[col] = db[col].filter((d) => d.id !== id); emit(); },
+    async update(col, id, data) { db[col] = db[col].map((d) => (d.id === id ? { ...data, id } : d)); emit(); },
     async setDay(key, data) { db.days[key] = { ...(db.days[key] || {}), ...data }; emit(); },
     async reset() { localStorage.removeItem(KEY); location.reload(); }
   };
@@ -74,9 +84,22 @@ async function firebaseStore(onAuth) {
         for (const c of COLS) for (const d of SEED[c]) b.set(F.doc(F.collection(fs, `${base}/${c}`)), d);
         await b.commit();
       }
+      const current = { ...DEFAULT_SETTINGS, ...((await F.getDoc(sref)).data() || {}) };
+      for (const imp of IMPORTS) {
+        const done = current.imports || [];
+        if (done.includes(imp.key)) continue;
+        const qs = await F.getDocs(F.collection(fs, `${base}/workouts`));
+        const { split, adds, updates } = applyImport(imp, current, qs.docs.map((d) => ({ id: d.id, ...d.data() })));
+        const b = F.writeBatch(fs);
+        b.set(sref, { split, imports: [...done, imp.key] }, { merge: true });
+        for (const u of updates) { const { id, ...data } = u.data; b.set(F.doc(fs, `${base}/workouts/${u.id}`), data); }
+        for (const a of adds) b.set(F.doc(F.collection(fs, `${base}/workouts`)), a);
+        await b.commit();
+        current.imports = [...done, imp.key];
+      }
     } catch (e) {
       return onAuth({ user: null, rulesBlocked: e.code === "permission-denied", error: e.code === "permission-denied"
-        ? "Signed in, but your Firestore rules don't allow RJ Fit's data yet. Add the rule below in the Firebase console."
+        ? "Signed in, but your Firestore rules don't allow Gym Tracker's data yet. Add the rule below in the Firebase console."
         : e.message });
     }
     unsubs.push(F.onSnapshot(sref, (s) => { data.settings = { ...DEFAULT_SETTINGS, ...s.data() }; emit(); }));
@@ -112,6 +135,7 @@ async function firebaseStore(onAuth) {
     saveSettings: (patch) => F.setDoc(F.doc(fs, store.base), patch, { merge: true }),
     add: (col, d) => F.addDoc(F.collection(fs, `${store.base}/${col}`), d),
     remove: (col, id) => F.deleteDoc(F.doc(fs, `${store.base}/${col}/${id}`)),
+    update: (col, id, d) => { const { id: _, ...data } = d; return F.setDoc(F.doc(fs, `${store.base}/${col}/${id}`), data); },
     setDay: (key, d) => F.setDoc(F.doc(fs, `${store.base}/days/${key}`), d, { merge: true })
   };
   return store;

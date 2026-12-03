@@ -12,29 +12,28 @@ export const DEFAULT_SETTINGS = {
   // index = JS weekday (0 = Sunday)
   split: [
     { label: "Sun", focus: "Rest", note: "10k+ steps", exercises: [] },
-    { label: "Mon", focus: "Pull", note: "", exercises: [
-      { name: "Wide-grip lat pulldown", sets: "2", reps: "5–9", note: "Full stretch at the top every rep" },
-      { name: "T-bar row ⟷ Kelso shrug", sets: "2", reps: "5–9 each", note: "Superset · chest-supported if available" },
-      { name: "Single-arm cable row", sets: "2", reps: "6–10", note: "Pull elbow toward your hip for lats" },
-      { name: "Reverse pec deck", sets: "2", reps: "6–10", note: "Rear delts; don't shrug" },
-      { name: "Seated dumbbell curl", sets: "2", reps: "6–10", note: "Slow negatives" },
-      { name: "Cable hammer curl", sets: "1", reps: "6–10", note: "Rope attachment" }
+    { label: "Mon", focus: "Legs & power clean", note: "", exercises: [
+      { name: "Power clean", sets: "4", reps: "1–10", note: "Ramp up to a heavy single" },
+      { name: "Seated leg curl", sets: "2", reps: "10", note: "" },
+      { name: "Leg extension", sets: "2", reps: "10", note: "" },
+      { name: "Back extension", sets: "2", reps: "10–15", note: "Weight added", unit: "+lbs" }
     ] },
-    { label: "Tue", focus: "Push", note: "Barbell bench in place of Smith incline", exercises: [
-      { name: "Barbell bench press", sets: "2", reps: "5–9", note: "In place of Smith incline, to protect your bench" },
-      { name: "Machine chest press", sets: "2", reps: "5–9", note: "Deep stretch, controlled" },
-      { name: "Pec deck / machine fly", sets: "2", reps: "6–10", note: "Pause in the stretch" },
-      { name: "Machine shoulder press", sets: "1", reps: "5–9", note: "One all-out set" },
-      { name: "Cable lateral raise", sets: "2", reps: "6–10", note: "Cable behind you for stretch" },
-      { name: "Single-arm cable triceps extension", sets: "2", reps: "6–10", note: "Overhead angle for long head" }
+    { label: "Tue", focus: "Push", note: "", exercises: [
+      { name: "Bench press", sets: "4", reps: "1–10", note: "Ramp up to a top set" },
+      { name: "Incline dumbbell bench press", sets: "2", reps: "4–10", note: "" },
+      { name: "Machine chest fly", sets: "2", reps: "8–10", note: "" },
+      { name: "Iso-lateral shoulder press", sets: "1", reps: "10", note: "" }
     ] },
-    { label: "Wed", focus: "Legs", note: "", exercises: [
-      { name: "Standing calf raise", sets: "2", reps: "6–10", note: "Pause 1–2 sec at the bottom" },
-      { name: "Leg extension", sets: "2", reps: "6–10", note: "Pre-exhausts quads, warms the knees" },
-      { name: "Hack squat (or leg press)", sets: "2", reps: "5–9", note: "Main quad lift; go deep" },
-      { name: "Seated hamstring curl", sets: "2", reps: "6–10", note: "Lean forward for more stretch" },
-      { name: "Stiff-leg deadlift", sets: "2", reps: "5–9", note: "Hips back, slight knee bend" },
-      { name: "Hip adductor machine", sets: "1–2", reps: "6–10", note: "Big muscle, often skipped" }
+    { label: "Wed", focus: "Pull", note: "", exercises: [
+      { name: "Lat pulldown", sets: "2", reps: "5–10", note: "Warm-up set first, drop set last" },
+      { name: "T-bar row", sets: "2", reps: "8–10", note: "Drop set last" },
+      { name: "One-arm seated cable row", sets: "2", reps: "10–15", note: "" },
+      { name: "Machine reverse fly", sets: "2", reps: "8–10", note: "" },
+      { name: "Bayesian curl", sets: "2", reps: "3–10", note: "Drop set last" },
+      { name: "Dips", sets: "2", reps: "15", note: "Bodyweight", unit: "+lbs" },
+      { name: "Hanging knee raise", sets: "3", reps: "5–20", note: "", unit: "+lbs" },
+      { name: "Back extension", sets: "2", reps: "8–15", note: "Weight added", unit: "+lbs" },
+      { name: "Treadmill", sets: "1", reps: "1 mi · 20 min", note: "", unit: "cardio" }
     ] },
     { label: "Thu", focus: "Arms & delts", note: "Side delts get a 2nd hit this week", exercises: [
       { name: "EZ-bar preacher curl ⟷ Smith JM press", sets: "2", reps: "5–9 each", note: "Superset · heaviest arm work first" },
@@ -88,6 +87,53 @@ export const SEED = {
     { lift: "clean", weight: 185, reps: 1, date: "2026-12-02" }
   ],
   workouts: [
-    { date: "2026-12-02", focus: "Legs", minutes: 107, activeCal: 1304, totalCal: 1507, avgHr: 148, maxHr: 184, effort: 10, note: "All out" }
+    { date: "2026-12-02", focus: "Pull", minutes: 107, activeCal: 1304, totalCal: 1507, avgHr: 148, maxHr: 184, effort: 10, note: "All out" }
   ]
 };
+
+// One-time import into existing accounts: RJ's Nov 30 – Dec 2 sessions (read from his old tracker)
+// and the matching Mon/Tue/Wed split. A workout on the same date gets these exercises merged in.
+const S = (w, r, t = "N") => ({ t, w, r });
+export const IMPORTS = [{
+  key: "dec2026-workouts-v1",
+  splitDays: [1, 2, 3],
+  workouts: [
+    { date: "2026-11-30", focus: "Legs & power clean", minutes: 101, exercises: [
+      { name: "Power clean", unit: "lbs", sets: [S(135, 10), S(155, 10), S(175, 6), S(185, 1)] },
+      { name: "Seated leg curl", unit: "lbs", sets: [S(130, 10), S(130, 10)] },
+      { name: "Leg extension", unit: "lbs", sets: [S(150, 10), S(150, 10)] },
+      { name: "Back extension", unit: "+lbs", sets: [S(25, 15), S(45, 10)] }
+    ] },
+    { date: "2026-12-01", focus: "Push", minutes: 69, exercises: [
+      { name: "Bench press", unit: "lbs", sets: [S(135, 10), S(185, 5), S(205, 6), S(235, 1)] },
+      { name: "Incline dumbbell bench press", unit: "lbs", sets: [S(70, 10), S(80, 4)] },
+      { name: "Machine chest fly", unit: "lbs", sets: [S(165, 8), S(143, 10)] },
+      { name: "Iso-lateral shoulder press", unit: "lbs", sets: [S(110, 10)] }
+    ] },
+    { date: "2026-12-02", focus: "Pull", minutes: 81, exercises: [
+      { name: "Lat pulldown", unit: "lbs", sets: [S(100, 12, "W"), S(180, 10), S(180, 5), S(160, 5, "D")] },
+      { name: "T-bar row", unit: "lbs", sets: [S(90, 10), S(100, 8), S(90, 4, "D")] },
+      { name: "One-arm seated cable row", unit: "lbs", sets: [S(40, 15), S(75, 10)] },
+      { name: "Machine reverse fly", unit: "lbs", sets: [S(110, 10), S(110, 8)] },
+      { name: "Bayesian curl", unit: "lbs", sets: [S(40, 10), S(50, 3), S(40, 10, "D")] },
+      { name: "Dips", unit: "+lbs", sets: [S(null, 15), S(null, 15)] },
+      { name: "Hanging knee raise", unit: "+lbs", sets: [S(10, 10), S(10, 5), S(0, 20)] },
+      { name: "Back extension", unit: "+lbs", sets: [S(45, 15), S(70, 8)] },
+      { name: "Treadmill", unit: "cardio", sets: [{ t: "N", mi: 1, time: "20:00" }] }
+    ] }
+  ]
+}];
+
+// Apply an import to plain data (used by both the Firestore and the on-device store).
+export function applyImport(imp, settings, workouts) {
+  const split = settings.split.map((day, i) => imp.splitDays.includes(i)
+    ? { ...DEFAULT_SETTINGS.split[i] }
+    : { ...day, exercises: day.exercises ?? DEFAULT_SETTINGS.split[i].exercises });
+  const adds = [], updates = [];
+  for (const w of imp.workouts) {
+    const same = workouts.find((x) => x.date === w.date);
+    if (same) updates.push({ id: same.id, data: { ...same, focus: w.focus, exercises: w.exercises, minutes: same.minutes ?? w.minutes } });
+    else adds.push(w);
+  }
+  return { split, adds, updates };
+}

@@ -25,10 +25,17 @@ const pct = (v, max) => Math.max(0, Math.min(100, (v / max) * 100));
 
 function weights() { return [...store.list("weighins")].sort(byDate); }
 function currentWeight() { const w = weights(); return w.length ? w[w.length - 1].weight : store.settings.profile.start; }
+const LIFT_NAMES = { bench: ["bench press", "barbell bench press"], deadlift: ["deadlift", "conventional deadlift"], clean: ["power clean"] };
 function liftBest(id) {
-  const prs = store.list("prs").filter((p) => p.lift === id);
-  if (!prs.length) return null;
-  return prs.reduce((a, b) => (b.weight > a.weight || (b.weight === a.weight && b.date > a.date) ? b : a));
+  const lift = store.settings.lifts.find((l) => l.id === id);
+  const names = LIFT_NAMES[id] || [norm(lift?.name)];
+  const c = store.list("prs").filter((p) => p.lift === id).map((p) => ({ weight: p.weight, date: p.date }));
+  for (const w of store.list("workouts")) for (const ex of w.exercises || []) {
+    if (!names.includes(norm(ex.name))) continue;
+    for (const s of ex.sets || []) if (s.t !== "W" && s.w > 0 && s.r > 0) c.push({ weight: s.w, date: w.date });
+  }
+  if (!c.length) return null;
+  return c.reduce((a, b) => (b.weight > a.weight || (b.weight === a.weight && b.date > a.date) ? b : a));
 }
 function daysUntil(k) { return Math.ceil((new Date(k + "T00:00") - new Date(today() + "T00:00")) / 864e5); }
 
@@ -364,7 +371,8 @@ function viewLog() {
       return `<div><b>${n1(r.weight)} lb</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })}</p></div>
         ${d === null ? "" : `<span class="chip ${d <= 0 ? "good" : "warn"}">${sign(d)}</span>`}`; },
     prs: (r) => `<div><b>${esc(lifts[r.lift] || r.lift)}</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })}</p></div><span class="chip">${r.weight} × ${r.reps}</span>`,
-    workouts: (r) => `<div><b>${esc(r.focus || "Workout")}</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })} · ${r.minutes || "?"} min${r.activeCal ? ` · ${n0(r.activeCal)} cal` : ""}${r.avgHr ? ` · ${r.avgHr} bpm` : ""}</p>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}</div>${r.effort ? `<span class="chip">${r.effort}/10</span>` : ""}`
+    workouts: (r) => { const ex = r.exercises || [], vol = workoutVolume(r);
+      return `<button class="li-open" data-wview="${r.id}"><b>${esc(r.focus || "Workout")}</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })}${r.minutes ? ` · ${r.minutes} min` : ""}${ex.length ? ` · ${ex.length} exercises` : ""}${vol ? ` · ${n0(vol)} lb` : ""}</p></button>${r.effort ? `<span class="chip">${r.effort}/10</span>` : ""}<span class="chev">›</span>`; }
   };
   const add = { weighins: "add-weighin", prs: "add-pr", workouts: "add-workout" }[logSeg];
   return `
@@ -436,7 +444,8 @@ function daySheet(i) {
           <div class="ex"><span class="ex-n">${k + 1}</span>
             <div><b>${esc(e.name)}</b>${e.note ? `<p class="muted">${esc(e.note)}</p>` : ""}</div>
             <span class="ex-sr"><b>${esc(e.sets)}</b><span class="muted"> × </span><b>${esc(e.reps)}</b></span></div>`).join("")}</div>
-          <p class="hint">Every working set to 0–1 reps in reserve. Hit the top of the range on all sets, then add weight.</p>`
+          <p class="hint">Every working set to 0–1 reps in reserve. Hit the top of the range on all sets, then add weight.</p>
+          <button class="pill-btn full" data-start>Start workout</button>`
       : `<p class="hint">Rest day. ${esc(d.note || "")}</p>`}`;
   };
   const collect = () => [...dlg.querySelectorAll(".ex-edit")].map((r) => {
@@ -448,6 +457,7 @@ function daySheet(i) {
     const b = e.target.closest("button"); if (!b) return;
     e.stopPropagation();
     if ("x" in b.dataset) dlg.close();
+    else if ("start" in b.dataset) { dlg.close(); workoutSheet(templateFromDay(i)); }
     else if ("edit" in b.dataset) { if (editing) ex = collect(); editing = !editing; draw(); }
     else if ("save" in b.dataset) {
       ex = collect();
@@ -472,6 +482,176 @@ function viewSupps(s) {
         <span class="box"></span><div><b>${esc(x.name)}</b><p class="muted">${esc(x.dose)}${x.note ? ` · ${esc(x.note)}` : ""}</p></div></button>`).join("")}
     </section>`; }).join("")}
     <p class="hint center">Resets every day at midnight.</p>`;
+}
+
+
+/* ---------- workouts: set-by-set logging ---------- */
+const norm = (s) => String(s || "").trim().toLowerCase();
+// Estimated one-rep max (Epley), the same math the old tracker showed.
+const e1rm = (w, r) => (w > 0 && r > 0 ? Math.round(r === 1 ? w : w * (1 + r / 30)) : null);
+function workoutVolume(w) {
+  return (w.exercises || []).reduce((t, ex) => ((ex.unit || "lbs") !== "lbs" ? t
+    : t + (ex.sets || []).reduce((s, x) => (x.t === "W" ? s : s + (x.w || 0) * (x.r || 0)), 0)), 0);
+}
+function workingSets(w) { return (w.exercises || []).reduce((t, ex) => t + (ex.sets || []).filter((x) => x.t !== "W").length, 0); }
+function setLabels(sets) { let n = 0; return sets.map((x) => (x.t === "W" ? "W" : x.t === "D" ? "D" : String(++n))); }
+function lastSetsFor(name, beforeDate, skipId) {
+  const ws = [...store.list("workouts")].filter((w) => w.id !== skipId && (!beforeDate || w.date <= beforeDate)).sort(byDate).reverse();
+  for (const w of ws) { const ex = (w.exercises || []).find((e) => norm(e.name) === norm(name)); if (ex) return { date: w.date, sets: ex.sets }; }
+  return null;
+}
+function fmtSet(x, unit) {
+  if (unit === "cardio") return `${x.mi ?? "–"} mi${x.time ? ` · ${x.time}` : ""}`;
+  return `${x.w == null || x.w === "" ? (unit === "+lbs" ? "BW" : "–") : (unit === "+lbs" && x.w > 0 ? "+" : "") + x.w}×${x.r ?? "–"}`;
+}
+function knownExercises() {
+  const names = new Map();
+  for (const day of store.settings.split.map((_, i) => exercisesFor(store.settings, i))) for (const e of day)
+    for (const part of e.name.split("⟷")) names.set(norm(part), part.trim());
+  for (const w of store.list("workouts")) for (const ex of w.exercises || []) names.set(norm(ex.name), ex.name);
+  return [...names.values()].sort();
+}
+function templateFromDay(i) {
+  const s = store.settings, day = s.split[i];
+  const exercises = exercisesFor(s, i).flatMap((e) => e.name.split("⟷").map((part) => {
+    const unit = e.unit || "lbs", n = Math.max(1, ...String(e.sets).match(/\d+/g)?.map(Number) || [2]);
+    return { name: part.trim(), unit, sets: unit === "cardio" ? [{ t: "N", mi: null, time: "" }] : Array.from({ length: n }, () => ({ t: "N", w: null, r: null })) };
+  }));
+  return { date: today(), focus: day.focus === "Rest" ? "" : day.focus, exercises };
+}
+
+function workoutSheet(initial) {
+  const isEdit = !!initial.id;
+  const wk = structuredClone(initial);
+  wk.exercises = wk.exercises || [];
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet wide";
+  let saving = false;
+  const exCard = (ex, i) => {
+    const unit = ex.unit || "lbs", cardio = unit === "cardio", labels = setLabels(ex.sets);
+    const last = ex.name ? lastSetsFor(ex.name, wk.date, wk.id) : null;
+    return `<div class="wx">
+      <div class="wx-head"><input class="wx-name" list="ex-names" data-ex="${i}" data-k="name" value="${esc(ex.name)}" placeholder="Exercise name">
+        <select data-ex="${i}" data-k="unit" aria-label="Weight type">${[["lbs", "lbs"], ["+lbs", "+lbs"], ["cardio", "Cardio"]].map(([v, l]) => `<option value="${v}" ${v === unit ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <button class="x" data-rmex="${i}" aria-label="Remove exercise">×</button></div>
+      ${last ? `<p class="wx-last">Last (${fmtDate(last.date)}): ${last.sets.map((x) => fmtSet(x, unit)).join(" · ")}</p>` : ""}
+      <div class="wx-grid">
+        <span class="wx-h">Set</span><span class="wx-h">${cardio ? "Mi" : unit}</span><span class="wx-h">${cardio ? "Time" : "Reps"}</span><span class="wx-h">${cardio || unit === "+lbs" ? "" : "1RM"}</span><span></span>
+        ${ex.sets.map((x, j) => {
+          const prev = last?.sets?.filter((p) => p.t !== "W")[ex.sets.slice(0, j + 1).filter((q) => q.t !== "W").length - 1];
+          return `<button class="set-t t-${x.t}" data-cyc="${i}.${j}" title="Tap: normal → warm-up → drop set">${labels[j]}</button>
+          ${cardio
+            ? `<input data-set="${i}.${j}" data-k="mi" inputmode="decimal" value="${x.mi ?? ""}" placeholder="mi"><input data-set="${i}.${j}" data-k="time" value="${esc(x.time || "")}" placeholder="mm:ss">`
+            : `<input data-set="${i}.${j}" data-k="w" inputmode="decimal" value="${x.w ?? ""}" placeholder="${prev?.w ?? x.hint ?? (unit === "+lbs" ? "BW" : "lbs")}"><input data-set="${i}.${j}" data-k="r" inputmode="numeric" value="${x.r ?? ""}" placeholder="${prev?.r ?? "reps"}">`}
+          <span class="rm" data-rm="${i}.${j}">${!cardio && unit === "lbs" ? (e1rm(+x.w, +x.r) ?? "") : ""}</span>
+          <button class="x sm" data-rmset="${i}.${j}" aria-label="Remove set">×</button>`; }).join("")}
+      </div>
+      <button class="link sm" data-addset="${i}">+ Add set</button>
+    </div>`;
+  };
+  const draw = () => {
+    const scroll = dlg.scrollTop;
+    dlg.innerHTML = `${sheetHead(isEdit ? "Edit workout" : "Log workout", fmtDate(wk.date, { weekday: "long", month: "short", day: "numeric" }))}
+      <div class="fields">
+        <label class="half">Date<input type="date" data-f="date" value="${wk.date}"></label>
+        <label class="half">Focus<input data-f="focus" value="${esc(wk.focus || "")}" placeholder="Push, Pull, Legs…"></label>
+        <label class="half">Duration (min)<input data-f="minutes" inputmode="numeric" value="${wk.minutes ?? ""}"></label>
+        <label class="half">Effort (1–10)<input data-f="effort" inputmode="numeric" value="${wk.effort ?? ""}"></label>
+      </div>
+      <div class="wx-list">${wk.exercises.map(exCard).join("") || `<p class="hint">No exercises yet.</p>`}</div>
+      <button class="pill-btn ghost full" data-addex>+ Add exercise</button>
+      <datalist id="ex-names">${knownExercises().map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <button class="pill-btn full" data-save>${isEdit ? "Save changes" : "Save workout"}</button>`;
+    dlg.scrollTop = scroll;
+  };
+  const at = (path) => { const [i, j] = path.split(".").map(Number); return [wk.exercises[i], wk.exercises[i].sets[j], i, j]; };
+  dlg.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.dataset.f) wk[t.dataset.f] = t.value;
+    else if (t.dataset.ex && t.dataset.k === "name") wk.exercises[+t.dataset.ex].name = t.value;
+    else if (t.dataset.set) {
+      const [ex, set] = at(t.dataset.set);
+      set[t.dataset.k] = t.value;
+      const rm = dlg.querySelector(`[data-rm="${t.dataset.set}"]`);
+      if (rm && (ex.unit || "lbs") === "lbs") rm.textContent = e1rm(+set.w, +set.r) ?? "";
+    }
+  });
+  dlg.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.ex && t.dataset.k === "unit") {
+      const ex = wk.exercises[+t.dataset.ex]; ex.unit = t.value;
+      if (t.value === "cardio") ex.sets = [{ t: "N", mi: null, time: "" }];
+      draw();
+    } else if (t.dataset.ex && t.dataset.k === "name") {
+      // Refresh only this exercise's card (its "Last" line and placeholders), so a tap on Save right after typing still lands.
+      const i = +t.dataset.ex, card = dlg.querySelectorAll(".wx")[i];
+      if (card) { const tmp = document.createElement("div"); tmp.innerHTML = exCard(wk.exercises[i], i); card.replaceWith(tmp.firstElementChild); }
+    } else if (t.dataset.f === "date") draw();
+  });
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.stopPropagation();
+    const d = b.dataset;
+    if ("x" in d) dlg.close();
+    else if (d.cyc) { const [, set] = at(d.cyc); set.t = { N: "W", W: "D", D: "N" }[set.t || "N"]; draw(); }
+    else if (d.rmset) { const [ex, , , j] = at(d.rmset); ex.sets.splice(j, 1); draw(); }
+    else if (d.addset) {
+      const ex = wk.exercises[+d.addset], prev = ex.sets[ex.sets.length - 1];
+      ex.sets.push(ex.unit === "cardio" ? { t: "N", mi: null, time: "" } : { t: "N", w: null, r: null, hint: prev?.w ?? null });
+      draw();
+    }
+    else if (d.rmex) { wk.exercises.splice(+d.rmex, 1); draw(); }
+    else if ("addex" in d) {
+      wk.exercises.push({ name: "", unit: "lbs", sets: [{ t: "N", w: null, r: null }, { t: "N", w: null, r: null }] });
+      draw(); dlg.querySelectorAll(".wx-name")[wk.exercises.length - 1]?.focus();
+    }
+    else if ("save" in d) {
+      const num = (v) => (v === "" || v == null || isNaN(+v) ? null : +v);
+      const exercises = wk.exercises.filter((ex) => ex.name.trim()).map((ex) => ({
+        name: ex.name.trim(), unit: ex.unit || "lbs",
+        sets: ex.sets.map((x) => (ex.unit === "cardio" ? { t: x.t || "N", mi: num(x.mi), time: (x.time || "").trim() } : { t: x.t || "N", w: num(x.w), r: num(x.r) }))
+          .filter((x) => (ex.unit === "cardio" ? x.mi != null || x.time : x.w != null || x.r != null))
+      })).filter((ex) => ex.sets.length);
+      const data = { ...initial, date: wk.date, focus: (wk.focus || "").trim(), minutes: num(wk.minutes), effort: num(wk.effort), exercises };
+      delete data.id;
+      saving = true;
+      if (isEdit) await store.update("workouts", initial.id, data); else await store.add("workouts", data);
+      dlg.close();
+    }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  draw();
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+function workoutView(id) {
+  const w = store.list("workouts").find((x) => x.id === id);
+  if (!w) return;
+  const ex = w.exercises || [], vol = workoutVolume(w);
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet wide";
+  const stat = (label, value) => (value ? `<div class="wv-stat"><p class="label">${label}</p><p class="mid">${value}</p></div>` : "");
+  dlg.innerHTML = `${sheetHead(esc(w.focus || "Workout"), fmtDate(w.date, { weekday: "long", month: "long", day: "numeric" }), `<button class="pill-btn sm ghost" data-editw>Edit</button>`)}
+    <div class="wv-stats">${stat("Duration", w.minutes ? `${w.minutes}<small> min</small>` : "")}${stat("Volume", vol ? `${n0(vol)}<small> lb</small>` : "")}${stat("Sets", workingSets(w) || "")}${stat("Effort", w.effort ? `${w.effort}<small>/10</small>` : "")}${stat("Active cal", w.activeCal ? n0(w.activeCal) : "")}${stat("Avg HR", w.avgHr ? `${w.avgHr}<small> bpm</small>` : "")}</div>
+    ${ex.length ? ex.map((e) => { const unit = e.unit || "lbs", cardio = unit === "cardio", labels = setLabels(e.sets || []);
+      return `<div class="wv-ex"><b>${esc(e.name)}</b>
+        <div class="wv-grid ${cardio ? "cardio" : ""}"><span class="wx-h">Set</span><span class="wx-h">${cardio ? "Mi" : unit}</span><span class="wx-h">${cardio ? "Time" : "Reps"}</span><span class="wx-h">${unit === "lbs" ? "1RM" : ""}</span>
+        ${(e.sets || []).map((x, j) => `<span class="set-t t-${x.t} static">${labels[j]}</span>${cardio ? `<span>${x.mi ?? "–"}</span><span>${esc(x.time || "–")}</span><span></span>`
+          : `<span>${x.w == null ? (unit === "+lbs" ? "BW" : "–") : (unit === "+lbs" && x.w > 0 ? "+" : "") + x.w}</span><span>${x.r ?? "–"}</span><span class="rm">${unit === "lbs" ? (e1rm(x.w, x.r) ?? "") : ""}</span>`}`).join("")}
+        </div></div>`; }).join("")
+      : `<p class="hint">No exercises logged for this workout. Tap Edit to add them.</p>`}
+    <button class="link danger" data-delw>Delete workout</button>`;
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.stopPropagation();
+    if ("x" in b.dataset) dlg.close();
+    else if ("editw" in b.dataset) { dlg.close(); workoutSheet(w); }
+    else if ("delw" in b.dataset) { if (confirm("Delete this workout?")) { await store.remove("workouts", w.id); dlg.close(); } }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 /* ---------- modal forms ---------- */
@@ -514,17 +694,7 @@ const actions = {
     { name: "date", label: "Date", type: "date", value: today(), required: true }
   ], (d) => store.add("prs", d)),
 
-  "add-workout": () => {
-    const s = store.settings.split[new Date().getDay()];
-    return modal("Workout", [
-      { name: "date", label: "Date", type: "date", value: today(), required: true },
-      { name: "focus", label: "Focus", value: s.focus },
-      { name: "minutes", label: "Duration (min)", type: "number", half: true },
-      { name: "activeCal", label: "Active calories", type: "number", half: true },
-      { name: "avgHr", label: "Avg heart rate", type: "number", half: true },
-      { name: "effort", label: "Effort (1–10)", type: "number", half: true }
-    ], (d) => store.add("workouts", d));
-  },
+  "add-workout": () => workoutSheet(templateFromDay(new Date().getDay())),
 
   "edit-food": () => {
     const food = store.settings.food;
@@ -584,7 +754,7 @@ const actions = {
 
   export: () => {
     const blob = new Blob([JSON.stringify({ settings: store.settings, weighins: store.list("weighins"), prs: store.list("prs"), workouts: store.list("workouts") }, null, 2)], { type: "application/json" });
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `rj-fit-${today()}.json` });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `gym-tracker-${today()}.json` });
     a.click();
   },
 
@@ -668,13 +838,14 @@ document.addEventListener("pointercancel", endDrag);
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day]");
+  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day],[data-wview]");
   if (!el) return;
   if (suppressClick && el.closest(".tabbar")) return;
   if (el.dataset.tab) { tab = el.dataset.tab; localStorage.setItem("rjfit-tab", tab); render(); scrollTo(0, 0); }
   else if (el.dataset.act) actions[el.dataset.act]?.();
   else if (el.dataset.seg) { logSeg = el.dataset.seg; render(); }
   else if (el.dataset.day) daySheet(Number(el.dataset.day));
+  else if (el.dataset.wview) workoutView(el.dataset.wview);
   else if (el.dataset.range) { range = el.dataset.range; localStorage.setItem("rjfit-range", range); render(); }
   else if (el.dataset.del) { const [c, id] = el.dataset.del.split(":"); if (confirm("Delete this entry?")) store.remove(c, id); }
   else if (el.dataset.food) {
@@ -690,7 +861,7 @@ document.addEventListener("click", async (e) => {
 function viewLogin() {
   app.innerHTML = `<main class="login">
     <img src="icons/icon-192.png" alt="" width="88" height="88">
-    <h1>RJ Fit</h1><p class="muted">Private. Sign in to continue.</p>
+    <h1>Gym Tracker</h1><p class="muted">Private. Sign in to continue.</p>
     ${authError ? `<p class="error">${esc(authError)}</p>` : ""}
     ${rulesHelp ? `<pre class="code">match /users/{uid}/{doc=**} {
   allow read, write: if request.auth != null
