@@ -93,7 +93,7 @@ function appearanceSheet() {
   const dlg = document.createElement("dialog");
   dlg.className = "sheet";
   const draw = () => {
-    dlg.innerHTML = `<div class="row between"><h2>Appearance</h2><button type="button" class="x" data-x aria-label="Close">×</button></div>
+    dlg.innerHTML = `${sheetHead("Appearance", "Settings")}
       <div class="grid-gap">
         <p class="label">Accent</p>
         <div class="swatches">${ACCENTS.map((c) => `<button class="swatch ${c === t.accent ? "on" : ""}" style="background:${c}" data-accent="${c}" aria-label="${c}"></button>`).join("")}</div>
@@ -128,6 +128,19 @@ function appearanceSheet() {
   dlg.addEventListener("close", () => { if (!saving) applyTheme(saved); dlg.remove(); });
   document.body.append(dlg);
   dlg.showModal();
+}
+
+/* ---------- shared layout pieces, so every page and sheet is built the same way ---------- */
+const longDate = () => fmtDate(today(), { weekday: "long", month: "long", day: "numeric" });
+function pageHead(title, action = "") {
+  return `<header class="top"><div><p class="eyebrow">${longDate()}</p><h1>${title}</h1></div>${action}</header>`;
+}
+function cardHead(title, right = "") {
+  return `<div class="card-head"><h2>${title}</h2>${right}</div>`;
+}
+function sheetHead(title, eyebrow = "", extra = "") {
+  return `<div class="sheet-head"><div>${eyebrow ? `<p class="eyebrow">${eyebrow}</p>` : ""}<h2 class="sheet-title">${title}</h2></div>
+    <div class="row gap">${extra}<button type="button" class="x" data-x data-close aria-label="Close">×</button></div></div>`;
 }
 
 /* ---------- render ---------- */
@@ -202,19 +215,16 @@ function viewHome(s) {
   const eaten = macroTotals(s.food, (f) => d.food?.[f.id] || 0);
   const prog = pct(p.preCut - trend, p.preCut - p.goal);
   return `
-    <header class="top">
-      <div><p class="eyebrow">${fmtDate(t, { weekday: "long", month: "long", day: "numeric" })}</p><h1>Dashboard</h1></div>
-      <button class="icon glass" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
-    </header>
+    ${pageHead("Dashboard", `<button class="icon glass" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>`)}
     ${DEMO ? `<p class="banner glass">Demo mode: saving to this device only.</p>` : ""}
 
     <section class="card glass" data-tab="food">
-      <div class="row between"><h2>Nutrition</h2><span class="muted">Today ›</span></div>
+      ${cardHead("Nutrition", `<span class="muted">Today ›</span>`)}
       ${rings(eaten, s.macros)}
     </section>
 
     <section class="card glass span2">
-      <div class="row between"><h2>Weight Trend</h2><button class="pill-btn sm" data-act="add-weighin">+ Weigh-in</button></div>
+      ${cardHead("Weight Trend", `<button class="pill-btn sm ghost" data-act="add-weighin">+ Weigh-in</button>`)}
       ${weightPanel(tr, p)}
       <div class="goalbar">
         <div class="row between hint"><span>${p.preCut}</span><span><b class="txt">${n1(Math.max(0, trend - p.goal))} lb</b> to ${p.goal}</span><span>${p.goal}</span></div>
@@ -223,7 +233,7 @@ function viewHome(s) {
     </section>
 
     <section class="card glass">
-      <div class="row between"><h2>Insights &amp; Data</h2><span class="muted">Trend weight</span></div>
+      ${cardHead("Insights &amp; Data", `<span class="muted">Trend weight</span>`)}
       <p class="label">Weight changes</p>
       ${insights(tr)}
     </section>
@@ -234,7 +244,7 @@ function viewHome(s) {
     </section>
 
     <section class="card glass">
-      <div class="row between"><h2>Strength goals</h2><button class="pill-btn sm ghost" data-act="add-pr">+ PR</button></div>
+      ${cardHead("Strength goals", `<button class="pill-btn sm ghost" data-act="add-pr">+ PR</button>`)}
       ${s.lifts.map((l) => liftRow(l, s)).join("")}
       <p class="hint">${daysUntil(s.eosyDate)} days to end of school year</p>
     </section>`;
@@ -347,7 +357,7 @@ function viewLog() {
   };
   const add = { weighins: "add-weighin", prs: "add-pr", workouts: "add-workout" }[logSeg];
   return `
-    <header class="top"><h1>Log</h1><button class="pill-btn sm" data-act="${add}">+ Add</button></header>
+    ${pageHead("Log", `<button class="pill-btn sm" data-act="${add}">+ Add</button>`)}
     <div class="seg glass">${Object.entries(segs).map(([k, v]) => `<button class="${k === logSeg ? "on" : ""}" data-seg="${k}">${v}</button>`).join("")}</div>
     <section class="card glass list span2">
       ${rows.length ? rows.map((r) => `<div class="li">${item[logSeg](r)}<button class="x" data-del="${logSeg}:${r.id}" aria-label="Delete">×</button></div>`).join("") : `<p class="hint">Nothing logged yet.</p>`}
@@ -362,15 +372,15 @@ function viewFood(s) {
   const t = today(), d = store.day(t), eatenOf = (f) => d.food?.[f.id] || 0;
   const eaten = macroTotals(s.food, eatenOf), plan = macroTotals(s.food, (f) => f.qty);
   return `
-    <header class="top"><div><p class="eyebrow">${fmtDate(t, { weekday: "long", month: "short", day: "numeric" })}</p><h1>Food</h1></div><button class="pill-btn sm ghost" data-act="edit-food">Edit plan</button></header>
-    <section class="card glass">${rings(eaten, s.macros)}
+    ${pageHead("Food", `<button class="pill-btn sm" data-act="edit-food">Edit plan</button>`)}
+    <section class="card glass">${cardHead("Eaten today")}${rings(eaten, s.macros)}
       <p class="hint center">Full plan: ${n0(plan.cal)} cal · ${n0(plan.p)}P · ${n0(plan.f)}F · ${n0(plan.c)}C</p></section>
     <section class="card glass list">
+      ${cardHead("Today's plan", `<button class="pill-btn sm ghost" data-act="eat-plan">Eat all</button>`)}
       ${s.food.map((f) => { const e = eatenOf(f); return `<div class="li">
         <div><b>${esc(f.name)}</b><p class="macros-line"><span>${f.cal} cal</span><span style="color:var(--c-p)">${n1(f.p)}P</span><span style="color:var(--c-f)">${n1(f.f)}F</span><span style="color:var(--c-c)">${n1(f.c)}C</span>${f.qty ? `<span class="muted">plan ${f.qty}</span>` : ""}</p></div>
         <div class="stepper ${f.qty && e >= f.qty ? "done" : ""}"><button data-food="${f.id}:-1" aria-label="Less">−</button><span>${e}</span><button data-food="${f.id}:1" aria-label="More">+</button></div>
       </div>`; }).join("")}
-      <button class="link" data-act="eat-plan">Mark whole plan eaten</button>
     </section>`;
 }
 
@@ -381,14 +391,15 @@ function viewTrain(s) {
   const wd = new Date().getDay();
   const order = [1, 2, 3, 4, 5, 6, 0];
   return `
-    <header class="top"><h1>Train</h1><button class="pill-btn sm" data-act="add-workout">+ Workout</button></header>
+    ${pageHead("Train", `<button class="pill-btn sm" data-act="add-workout">+ Workout</button>`)}
     <section class="card glass list">
+      ${cardHead("This week")}
       ${order.map((i) => { const d = s.split[i], ex = exercisesFor(s, i); return `<button class="li day ${i === wd ? "today" : ""}" data-day="${i}">
         <div><b>${d.label} · ${esc(d.focus)}</b><p class="muted">${ex.length ? `${ex.length} exercises · ${ex.reduce((n, e) => n + (parseInt(e.sets) || 0), 0)} working sets` : esc(d.note || "Rest")}</p></div>
         ${i === wd ? `<span class="chip good">Today</span>` : ""}<span class="chev">›</span></button>`; }).join("")}
     </section>
     <section class="card glass">
-      <div class="row between"><h2>Strength goals</h2><button class="pill-btn sm ghost" data-act="add-pr">+ PR</button></div>
+      ${cardHead("Strength goals", `<button class="pill-btn sm ghost" data-act="add-pr">+ PR</button>`)}
       ${s.lifts.map((l) => liftRow(l, s)).join("")}
     </section>`;
 }
@@ -400,8 +411,7 @@ function daySheet(i) {
   const dlg = document.createElement("dialog");
   dlg.className = "sheet";
   const draw = () => {
-    dlg.innerHTML = `<div class="row between"><div><p class="eyebrow">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i]}</p><h2 class="sheet-title">${esc(d.focus)}</h2></div>
-        <div class="row gap"><button class="pill-btn sm ghost" data-edit>${editing ? "Done" : "Edit"}</button><button class="x" data-x aria-label="Close">×</button></div></div>
+    dlg.innerHTML = `${sheetHead(esc(d.focus), ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i], `<button class="pill-btn sm ghost" data-edit>${editing ? "Done" : "Edit"}</button>`)}
       ${editing ? `
         <p class="hint">Name, sets, reps, and a note for each exercise. Clear a name to remove it.</p>
         <div class="ex-edit-list">${[...ex, { name: "", sets: "2", reps: "6–10", note: "" }].map((e, k) => `
@@ -444,11 +454,12 @@ function viewSupps(s) {
   const t = today(), d = store.day(t), done = s.supps.filter((x) => d.supps?.[x.id]).length;
   const groups = [...new Set(s.supps.map((x) => x.when))];
   return `
-    <header class="top"><h1>Supplements</h1><span class="chip ${done === s.supps.length ? "good" : ""}">${done}/${s.supps.length}</span></header>
-    ${groups.map((g) => `<section class="card glass list"><p class="label">${esc(g)}</p>
+    ${pageHead("Supplements", `<span class="pill-btn sm ghost static">${done}/${s.supps.length} taken</span>`)}
+    ${groups.map((g) => { const items = s.supps.filter((x) => x.when === g), n = items.filter((x) => d.supps?.[x.id]).length;
+      return `<section class="card glass list">${cardHead(esc(g), `<span class="muted">${n}/${items.length}</span>`)}
       ${s.supps.filter((x) => x.when === g).map((x) => `<button class="li check ${d.supps?.[x.id] ? "on" : ""}" data-supp="${x.id}">
         <span class="box"></span><div><b>${esc(x.name)}</b><p class="muted">${esc(x.dose)}${x.note ? ` · ${esc(x.note)}` : ""}</p></div></button>`).join("")}
-    </section>`).join("")}
+    </section>`; }).join("")}
     <p class="hint center">Resets every day at midnight.</p>`;
 }
 
@@ -457,8 +468,8 @@ function modal(title, fields, onSave, extra = "") {
   const dlg = document.createElement("dialog");
   dlg.className = "sheet";
   dlg.innerHTML = `<form method="dialog">
-    <div class="row between"><h2>${title}</h2><button type="button" class="x" data-close aria-label="Close">×</button></div>
-    <div class="fields">${fields.map((f) => f.type === "select"
+    ${sheetHead(title)}
+    <div class="fields">${fields.map((f) => f.type === "heading" ? `<p class="label field-head">${f.label}</p>` : f.type === "select"
       ? `<label class="${f.half ? "half" : ""}">${f.label}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${v}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
       : `<label class="${f.half ? "half" : ""}">${f.label}<input name="${f.name}" type="${f.type || "text"}" ${f.type === "number" ? `inputmode="decimal" step="any"` : ""} value="${esc(f.value ?? "")}" ${f.required ? "required" : ""} placeholder="${esc(f.placeholder || "")}"></label>`).join("")}</div>
     ${extra}
@@ -471,7 +482,7 @@ function modal(title, fields, onSave, extra = "") {
   dlg.querySelector("form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
-    for (const f of fields) if (f.type === "number") fd[f.name] = fd[f.name] === "" ? null : Number(fd[f.name]);
+    for (const f of fields) if (f.type === "number" && f.name) fd[f.name] = fd[f.name] === "" ? null : Number(fd[f.name]);
     await onSave(fd, dlg);
     dlg.close();
   });
@@ -500,8 +511,7 @@ const actions = {
       { name: "minutes", label: "Duration (min)", type: "number", half: true },
       { name: "activeCal", label: "Active calories", type: "number", half: true },
       { name: "avgHr", label: "Avg heart rate", type: "number", half: true },
-      { name: "effort", label: "Effort (1–10)", type: "number", half: true },
-      { name: "note", label: "Notes" }
+      { name: "effort", label: "Effort (1–10)", type: "number", half: true }
     ], (d) => store.add("workouts", d));
   },
 
@@ -530,18 +540,21 @@ const actions = {
   settings: () => {
     const s = store.settings, p = s.profile, m = s.macros;
     const liftFields = s.lifts.flatMap((l) => [
-      { name: `y_${l.id}`, label: `${l.name}: Dec 31 goal`, type: "number", value: l.goalYear },
-      { name: `e_${l.id}`, label: `${l.name}: school-year goal`, type: "number", value: l.goalEosy }
+      { name: `y_${l.id}`, label: `${l.name} · Dec 31`, type: "number", value: l.goalYear, half: true },
+      { name: `e_${l.id}`, label: `${l.name} · School year`, type: "number", value: l.goalEosy, half: true }
     ]);
     modal("Settings", [
-      { name: "goalLabel", label: "Goal", value: p.goalLabel },
-      { name: "preCut", label: "Pre-cut weight", type: "number", value: p.preCut },
-      { name: "start", label: "Recomp start weight", type: "number", value: p.start },
-      { name: "goal", label: "Goal weight", type: "number", value: p.goal },
-      { name: "cal", label: "Calories goal", type: "number", value: m.cal },
-      { name: "p", label: "Protein goal (g)", type: "number", value: m.p },
-      { name: "c", label: "Carbs goal (g)", type: "number", value: m.c },
-      { name: "f", label: "Fat goal (g)", type: "number", value: m.f },
+      { type: "heading", label: "Body" },
+      { name: "goalLabel", label: "Goal", value: p.goalLabel, half: true },
+      { name: "goal", label: "Goal weight (lb)", type: "number", value: p.goal, half: true },
+      { name: "preCut", label: "Pre-cut (lb)", type: "number", value: p.preCut, half: true },
+      { name: "start", label: "Start (lb)", type: "number", value: p.start, half: true },
+      { type: "heading", label: "Daily targets" },
+      { name: "cal", label: "Calories", type: "number", value: m.cal, half: true },
+      { name: "p", label: "Protein (g)", type: "number", value: m.p, half: true },
+      { name: "c", label: "Carbs (g)", type: "number", value: m.c, half: true },
+      { name: "f", label: "Fat (g)", type: "number", value: m.f, half: true },
+      { type: "heading", label: "Strength goals" },
       ...liftFields,
       { name: "eosyDate", label: "End of school year", type: "date", value: s.eosyDate }
     ], (d) => store.saveSettings({

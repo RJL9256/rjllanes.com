@@ -202,7 +202,6 @@ dialog form > *, .fields > * { min-width: 0; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .fields > label { grid-column: 1 / -1; }
 .fields > label.half { grid-column: auto; }
-dialog input:focus, dialog select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .food-list { display: grid; gap: 10px; }
 .food-edit { display: grid; gap: 6px; background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
 .food-edit input { padding: 9px 10px; }
@@ -291,3 +290,18 @@ button.li.day { cursor: pointer; text-align: left; }
 .ex-edit { display: grid; gap: 6px; background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
 .ex-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .ex-edit input { min-height: 42px; padding: 9px 11px; }
+
+/* ---------- Uniform headers ---------- */
+.top { min-height: 64px; }
+.top > .pill-btn, .top > .icon { flex: none; margin-bottom: 4px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; }
+.card-head h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+.list > .card-head { padding: 12px 0 4px; }
+.pill-btn.static { cursor: default; box-shadow: inset 0 1px 0 rgba(255,255,255,.15); font-variant-numeric: tabular-nums; }
+.pill-btn.static:active { transform: none; }
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
+.sheet-head .eyebrow { margin-bottom: 0; }
+.sheet-title { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.sheet-head .row.gap { flex-wrap: nowrap; align-items: center; }
+.field-head { grid-column: 1 / -1; margin: 6px 0 -4px; }
+dialog input:focus, dialog select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
