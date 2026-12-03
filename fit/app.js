@@ -1,0 +1,549 @@
+import { createStore, dayKey, DEMO } from "./store.js";
+
+const $ = (s, el = document) => el.querySelector(s);
+const app = $("#app");
+let store;
+let tab = localStorage.getItem("rjfit-tab") || "home";
+let logSeg = "weighins";
+let authError = "";
+let rulesHelp = false;
+const TABS = ["home", "log", "food", "train", "supps"];
+let lastTab = localStorage.getItem("rjfit-tab") || "home";
+
+/* ---------- helpers ---------- */
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n1 = (x) => (Math.round(x * 10) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 });
+const n0 = (x) => Math.round(x).toLocaleString("en-US");
+const sign = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + n1(Math.abs(x));
+const fmtDate = (k, opts = { month: "short", day: "numeric" }) => new Date(k + "T12:00").toLocaleDateString("en-US", opts);
+const today = () => dayKey();
+const byDate = (a, b) => a.date.localeCompare(b.date);
+const pct = (v, max) => Math.max(0, Math.min(100, (v / max) * 100));
+
+function weights() { return [...store.list("weighins")].sort(byDate); }
+function currentWeight() { const w = weights(); return w.length ? w[w.length - 1].weight : store.settings.profile.start; }
+function liftBest(id) {
+  const prs = store.list("prs").filter((p) => p.lift === id);
+  if (!prs.length) return null;
+  return prs.reduce((a, b) => (b.weight > a.weight || (b.weight === a.weight && b.date > a.date) ? b : a));
+}
+function daysUntil(k) { return Math.ceil((new Date(k + "T00:00") - new Date(today() + "T00:00")) / 864e5); }
+
+
+/* ---------- theme ---------- */
+const DEFAULT_THEME = { accent: "#c6f432", p: "#ff5c8a", f: "#ffc53d", c: "#4cc9f0", glow: true, glass: "liquid", motion: false };
+const ACCENTS = ["#c6f432", "#34d399", "#22d3ee", "#60a5fa", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#f5f5f5"];
+const PALETTES = {
+  Classic: { p: "#ff5c8a", f: "#ffc53d", c: "#4cc9f0" },
+  Ocean: { p: "#38bdf8", f: "#a78bfa", c: "#2dd4bf" },
+  Sunset: { p: "#fb7185", f: "#fb923c", c: "#facc15" },
+  Mono: { p: "#e5e7eb", f: "#9ca3af", c: "#6b7280" }
+};
+
+/* ---------- light that follows your finger and the phone's tilt ---------- */
+const root = document.documentElement;
+function setLight(x, y) {
+  x = Math.max(0, Math.min(1, x)); y = Math.max(0, Math.min(1, y));
+  root.style.setProperty("--lx", x.toFixed(3));
+  root.style.setProperty("--ly", y.toFixed(3));
+  root.style.setProperty("--la", (100 + (x - 0.5) * 120).toFixed(1) + "deg");
+}
+setLight(0.3, 0.2);
+addEventListener("pointermove", (e) => setLight(e.clientX / innerWidth, e.clientY / innerHeight), { passive: true });
+let motionOn = false;
+function onTilt(e) { if (e.gamma == null) return; setLight(0.5 + e.gamma / 70, 0.5 + (e.beta - 45) / 90); }
+function setMotion(on) {
+  if (on === motionOn) return;
+  motionOn = on;
+  if (on) addEventListener("deviceorientation", onTilt); else removeEventListener("deviceorientation", onTilt);
+}
+async function askMotion() {
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) {
+      return (await DeviceOrientationEvent.requestPermission()) === "granted";
+    }
+    return true;
+  } catch { return false; }
+}
+// Chromium can bend what's behind the glass (true refraction); Safari gets the clear glass + highlights.
+if (navigator.userAgentData) root.classList.add("refract");
+
+function inkFor(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return L > 0.55 ? "#11140c" : "#ffffff";
+}
+function applyTheme(t) {
+  t = { ...DEFAULT_THEME, ...(t || {}) };
+  const r = document.documentElement.style;
+  r.setProperty("--accent", t.accent);
+  r.setProperty("--accent-ink", inkFor(t.accent));
+  r.setProperty("--c-p", t.p); r.setProperty("--c-f", t.f); r.setProperty("--c-c", t.c);
+  r.setProperty("--glow", t.glow ? 1 : 0);
+  document.documentElement.dataset.glass = t.glass;
+  setMotion(t.motion);
+  try { localStorage.setItem("rjfit-theme", JSON.stringify(t)); } catch {}
+}
+try { applyTheme(JSON.parse(localStorage.getItem("rjfit-theme"))); } catch { applyTheme(); }
+
+function appearanceSheet() {
+  const saved = { ...DEFAULT_THEME, ...(store.settings.theme || {}) };
+  let t = { ...saved }, saving = false;
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet";
+  const draw = () => {
+    dlg.innerHTML = `<div class="row between"><h2>Appearance</h2><button type="button" class="x" data-x aria-label="Close">×</button></div>
+      <div class="grid-gap">
+        <p class="label">Accent</p>
+        <div class="swatches">${ACCENTS.map((c) => `<button class="swatch ${c === t.accent ? "on" : ""}" style="background:${c}" data-accent="${c}" aria-label="${c}"></button>`).join("")}</div>
+        <label class="color-row"><span><i class="dot" style="background:${t.accent}"></i>Custom accent</span><input type="color" data-key="accent" value="${t.accent}"></label>
+        <p class="label">Macro colors</p>
+        <div class="swatches">${Object.entries(PALETTES).map(([n, p]) => `<button class="pill-btn sm ghost" data-pal="${n}">${n}</button>`).join("")}</div>
+        ${[["p", "Protein"], ["f", "Fat"], ["c", "Carbs"]].map(([k, l]) => `<label class="color-row"><span><i class="dot" style="background:${t[k]}"></i>${l}</span><input type="color" data-key="${k}" value="${t[k]}"></label>`).join("")}
+        <p class="label">Glass</p>
+        <div class="seg glass two">${[["liquid", "Liquid"], ["frosted", "Frosted"]].map(([k, l]) => `<button class="${t.glass === k ? "on" : ""}" data-glass-style="${k}">${l}</button>`).join("")}</div>
+        <div class="color-row"><span>Tilt highlights<br><small class="muted">Glare moves as you tilt your phone</small></span><button class="toggle ${t.motion ? "on" : ""}" data-motion aria-label="Tilt highlights"></button></div>
+        <div class="color-row"><span>Background glow</span><button class="toggle ${t.glow ? "on" : ""}" data-glow aria-label="Background glow"></button></div>
+        <div class="preview"><span class="pill-btn sm">Button</span><span class="chip good">Done</span><div class="bar" style="flex:1;min-width:80px"><span style="width:62%"></span></div></div>
+        <div class="row gap"><button class="pill-btn ghost" data-reset>Reset</button><button class="pill-btn" style="flex:1" data-save>Save</button></div>
+      </div>`;
+  };
+  draw();
+  const set = (patch) => { t = { ...t, ...patch }; applyTheme(t); draw(); };
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.stopPropagation();
+    if (b.dataset.accent) set({ accent: b.dataset.accent });
+    else if (b.dataset.pal) set(PALETTES[b.dataset.pal]);
+    else if ("glow" in b.dataset) set({ glow: !t.glow });
+    else if (b.dataset.glassStyle) set({ glass: b.dataset.glassStyle });
+    else if ("motion" in b.dataset) { const on = !t.motion; if (on && !(await askMotion())) return; set({ motion: on }); }
+    else if ("reset" in b.dataset) set({ ...DEFAULT_THEME });
+    else if ("save" in b.dataset) { saving = true; await store.saveSettings({ theme: t }); dlg.close(); }
+    else if ("x" in b.dataset) dlg.close();
+  });
+  dlg.addEventListener("input", (e) => { if (e.target.dataset.key) { t[e.target.dataset.key] = e.target.value; applyTheme(t); } });
+  dlg.addEventListener("change", (e) => { if (e.target.dataset.key) draw(); });
+  dlg.addEventListener("close", () => { if (!saving) applyTheme(saved); dlg.remove(); });
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+/* ---------- render ---------- */
+function render() {
+  if (!store?.settings) return;
+  const s = store.settings;
+  if (!document.querySelector('dialog[open]')) applyTheme(s.theme);
+  const views = { home: viewHome, log: viewLog, food: viewFood, train: viewTrain, supps: viewSupps };
+  app.innerHTML = `
+    <main class="view">${(views[tab] || viewHome)(s)}</main>
+    <div class="bg"><i></i><i></i><i></i></div><nav class="tabbar glass lens"><span class="tab-ind" style="--i:${TABS.indexOf(lastTab)}"></span>
+      ${[["home", "Home", "M3 11l9-8 9 8v10a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"],
+         ["log", "Log", "M4 19h16M7 16V9m5 7V5m5 11v-4"],
+         ["food", "Food", "M7 3v8a3 3 0 006 0V3M10 3v18M17 3c-1.5 2-2 4-2 6s1 3 2 3v9"],
+         ["train", "Train", "M6 8v8M3 10v4m15-6v8m3-6v4M6 12h12"],
+         ["supps", "Supps", "M9 4h6v4a6 6 0 01-6 0zM8 8l-2 12h12L16 8"]]
+        .map(([id, label, d]) => `<button class="tab ${tab === id ? "on" : ""}" data-tab="${id}" aria-label="${label}">
+          <svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${label}</span></button>`).join("")}
+    </nav>`;
+  const cur = TABS.indexOf(tab);
+  if (lastTab !== tab) {
+    const ind = $(".tab-ind");
+    requestAnimationFrame(() => requestAnimationFrame(() => { ind.style.setProperty("--i", cur); ind.classList.add("moving"); }));
+    lastTab = tab;
+  }
+}
+
+const MC = { cal: "var(--c-cal)", p: "var(--c-p)", c: "var(--c-c)", f: "var(--c-f)" };
+
+// Smoothed "trend weight": exponential moving average over daily weigh-ins, so one salty day doesn't swing it.
+function trendSeries(w) {
+  let t = null, prevDate = null;
+  return w.map((x) => {
+    if (t === null) t = x.weight;
+    else {
+      const days = Math.max(1, (new Date(x.date) - new Date(prevDate)) / 864e5);
+      const a = 1 - Math.pow(0.9, days);
+      t = t + a * (x.weight - t);
+    }
+    prevDate = x.date;
+    return { date: x.date, trend: t, weight: x.weight };
+  });
+}
+function weeklyChange(tr) {
+  if (tr.length < 2) return null;
+  const last = tr[tr.length - 1], cutoff = +new Date(last.date) - 7 * 864e5;
+  const base = [...tr].reverse().find((x) => +new Date(x.date) <= cutoff) || tr[0];
+  const days = (new Date(last.date) - new Date(base.date)) / 864e5 || 1;
+  return ((last.trend - base.trend) / days) * 7;
+}
+
+function ring(label, v, goal, color, unit = "") {
+  const R = 30, C = 2 * Math.PI * R, frac = Math.min(1, v / (goal || 1));
+  const left = goal - v;
+  return `<div class="ring">
+    <svg viewBox="0 0 72 72"><circle cx="36" cy="36" r="${R}" class="track"/>
+      <circle cx="36" cy="36" r="${R}" stroke="${color}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - frac)}" class="prog ${v > goal ? "over" : ""}"/></svg>
+    <div class="ring-in"><b>${n0(Math.abs(left))}</b><span>${left >= 0 ? "left" : "over"}</span></div>
+    <p class="ring-label"><i style="background:${color}"></i>${label}</p>
+    <p class="ring-sub">${n0(v)} / ${n0(goal)}${unit}</p>
+  </div>`;
+}
+function rings(e, m) {
+  return `<div class="rings">${ring("Calories", e.cal, m.cal, MC.cal)}${ring("Protein", e.p, m.p, MC.p, "g")}${ring("Fat", e.f, m.f, MC.f, "g")}${ring("Carbs", e.c, m.c, MC.c, "g")}</div>`;
+}
+
+function viewHome(s) {
+  const w = weights(), cur = currentWeight(), p = s.profile;
+  const tr = trendSeries(w), trend = tr.length ? tr[tr.length - 1].trend : cur, wk = weeklyChange(tr);
+  const t = today(), split = s.split[new Date().getDay()];
+  const d = store.day(t), doneS = s.supps.filter((x) => d.supps?.[x.id]).length;
+  const eaten = macroTotals(s.food, (f) => d.food?.[f.id] || 0);
+  const prog = pct(p.preCut - trend, p.preCut - p.goal);
+  return `
+    <header class="top">
+      <div><p class="eyebrow">${fmtDate(t, { weekday: "long", month: "long", day: "numeric" })}</p><h1>Dashboard</h1></div>
+      <button class="icon glass" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
+    </header>
+    ${DEMO ? `<p class="banner glass">Demo mode: saving to this device only.</p>` : ""}
+
+    <section class="card glass" data-tab="food">
+      <div class="row between"><h2>Nutrition</h2><span class="muted">Today ›</span></div>
+      ${rings(eaten, s.macros)}
+    </section>
+
+    <section class="card glass">
+      <div class="row between"><h2>Weight trend</h2><button class="pill-btn sm" data-act="add-weighin">+ Weigh-in</button></div>
+      <div class="kpis">
+        <div><p class="label">Trend</p><p class="big">${n1(trend)}<small> lb</small></p></div>
+        <div><p class="label">Scale</p><p class="mid">${n1(cur)}</p></div>
+        <div><p class="label">Weekly</p><p class="mid ${wk !== null && wk <= 0 ? "good" : ""}">${wk === null ? "—" : sign(wk)}</p></div>
+      </div>
+      ${chart(tr, p.goal)}
+      <div class="goalbar">
+        <div class="row between hint"><span>${p.preCut}</span><span><b class="txt">${n1(Math.max(0, trend - p.goal))} lb</b> to ${p.goal}</span><span>${p.goal}</span></div>
+        <div class="bar"><span style="width:${prog}%"></span></div>
+      </div>
+    </section>
+
+    <section class="grid2">
+      <button class="card glass tile" data-tab="train"><p class="label">Today</p><p class="mid">${esc(split.focus)}</p><p class="hint">${esc(split.note || "Lift day")}</p></button>
+      <button class="card glass tile" data-tab="supps"><p class="label">Supplements</p><p class="mid">${doneS}<span class="muted">/${s.supps.length}</span></p><div class="bar thin"><span style="width:${pct(doneS, s.supps.length)}%"></span></div></button>
+    </section>
+
+    <section class="card glass">
+      <div class="row between"><h2>Strength goals</h2><button class="pill-btn sm ghost" data-act="add-pr">+ PR</button></div>
+      ${s.lifts.map((l) => liftRow(l, s)).join("")}
+      <p class="hint">${daysUntil(s.eosyDate)} days to end of school year</p>
+    </section>`;
+}
+
+function liftRow(l, s) {
+  const best = liftBest(l.id), cur = best?.weight || 0;
+  const yearMark = l.goalYear ? `<i class="mark" style="left:${pct(l.goalYear, l.goalEosy)}%" title="Dec 31 goal"></i>` : "";
+  return `<div class="lift">
+    <div class="row between"><p><b>${esc(l.name)}</b> <span class="muted">${best ? fmtDate(best.date) : "no PR yet"}</span></p>
+      <p><b>${cur}</b><span class="muted"> / ${l.goalEosy}</span></p></div>
+    <div class="bar">${yearMark}<span style="width:${pct(cur, l.goalEosy)}%"></span></div>
+    <p class="hint">${l.goalYear ? `${l.goalYear} by Dec 31 (${Math.max(0, l.goalYear - cur)} to go) · ` : ""}${Math.max(0, l.goalEosy - cur)} lb to school-year goal</p>
+  </div>`;
+}
+
+function chart(tr, goal) {
+  if (tr.length < 2) return `<p class="hint">Log a couple of weigh-ins to see your trend.</p>`;
+  const W = 340, H = 130, px = 6, py = 10;
+  const t0 = +new Date(tr[0].date), t1 = +new Date(tr[tr.length - 1].date);
+  const vals = tr.flatMap((x) => [x.weight, x.trend]);
+  const lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
+  const X = (d) => px + ((+new Date(d) - t0) / (t1 - t0 || 1)) * (W - px * 2);
+  const Y = (v) => py + (1 - (v - lo) / (hi - lo || 1)) * (H - py * 2);
+  const line = tr.map((x, i) => `${i ? "L" : "M"}${X(x.date).toFixed(1)},${Y(x.trend).toFixed(1)}`).join(" ");
+  const area = `${line} L${X(tr[tr.length - 1].date)},${H} L${X(tr[0].date)},${H} Z`;
+  const last = tr[tr.length - 1];
+  const grid = [lo, (lo + hi) / 2, hi].map((v) => `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${W}" y="${Y(v) - 3}" class="axis" text-anchor="end">${n1(v)}</text>`).join("");
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight trend">
+    <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+    ${grid}
+    <path d="${area}" fill="url(#ga)"/>
+    ${tr.map((x) => `<circle cx="${X(x.date)}" cy="${Y(x.weight)}" r="3" class="dot"/>`).join("")}
+    <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${X(last.date)}" cy="${Y(last.trend)}" r="5.5" fill="var(--bg)" stroke="var(--accent)" stroke-width="3"/>
+  </svg>
+  <div class="row between hint"><span>${fmtDate(tr[0].date)}</span><span class="legend"><i class="lg-dot"></i>Scale <i class="lg-line"></i>Trend</span><span>${fmtDate(last.date)}</span></div>`;
+}
+
+function viewLog() {
+  const segs = { weighins: "Weigh-ins", prs: "PRs", workouts: "Workouts" };
+  const lifts = Object.fromEntries(store.settings.lifts.map((l) => [l.id, l.name]));
+  const rows = [...store.list(logSeg)].sort(byDate).reverse();
+  const sorted = [...store.list("weighins")].sort(byDate);
+  const item = {
+    weighins: (r) => { const i = sorted.findIndex((x) => x.id === r.id); const d = i > 0 ? r.weight - sorted[i - 1].weight : null;
+      return `<div><b>${n1(r.weight)} lb</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })}</p></div>
+        ${d === null ? "" : `<span class="chip ${d <= 0 ? "good" : "warn"}">${sign(d)}</span>`}`; },
+    prs: (r) => `<div><b>${esc(lifts[r.lift] || r.lift)}</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })}</p></div><span class="chip">${r.weight} × ${r.reps}</span>`,
+    workouts: (r) => `<div><b>${esc(r.focus || "Workout")}</b><p class="muted">${fmtDate(r.date, { weekday: "short", month: "short", day: "numeric" })} · ${r.minutes || "?"} min${r.activeCal ? ` · ${n0(r.activeCal)} cal` : ""}${r.avgHr ? ` · ${r.avgHr} bpm` : ""}</p>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}</div>${r.effort ? `<span class="chip">${r.effort}/10</span>` : ""}`
+  };
+  const add = { weighins: "add-weighin", prs: "add-pr", workouts: "add-workout" }[logSeg];
+  return `
+    <header class="top"><h1>Log</h1><button class="pill-btn sm" data-act="${add}">+ Add</button></header>
+    <div class="seg glass">${Object.entries(segs).map(([k, v]) => `<button class="${k === logSeg ? "on" : ""}" data-seg="${k}">${v}</button>`).join("")}</div>
+    <section class="card glass list">
+      ${rows.length ? rows.map((r) => `<div class="li">${item[logSeg](r)}<button class="x" data-del="${logSeg}:${r.id}" aria-label="Delete">×</button></div>`).join("") : `<p class="hint">Nothing logged yet.</p>`}
+    </section>`;
+}
+
+function macroTotals(food, qtyOf) {
+  return food.reduce((t, f) => { const q = qtyOf(f); t.cal += q * f.cal; t.p += q * f.p; t.c += q * f.c; t.f += q * f.f; return t; }, { cal: 0, p: 0, c: 0, f: 0 });
+}
+
+function viewFood(s) {
+  const t = today(), d = store.day(t), eatenOf = (f) => d.food?.[f.id] || 0;
+  const eaten = macroTotals(s.food, eatenOf), plan = macroTotals(s.food, (f) => f.qty);
+  return `
+    <header class="top"><div><p class="eyebrow">${fmtDate(t, { weekday: "long", month: "short", day: "numeric" })}</p><h1>Food</h1></div><button class="pill-btn sm ghost" data-act="edit-food">Edit plan</button></header>
+    <section class="card glass">${rings(eaten, s.macros)}
+      <p class="hint center">Full plan: ${n0(plan.cal)} cal · ${n0(plan.p)}P · ${n0(plan.f)}F · ${n0(plan.c)}C</p></section>
+    <section class="card glass list">
+      ${s.food.map((f) => { const e = eatenOf(f); return `<div class="li">
+        <div><b>${esc(f.name)}</b><p class="macros-line"><span>${f.cal} cal</span><span style="color:var(--c-p)">${n1(f.p)}P</span><span style="color:var(--c-f)">${n1(f.f)}F</span><span style="color:var(--c-c)">${n1(f.c)}C</span>${f.qty ? `<span class="muted">plan ${f.qty}</span>` : ""}</p></div>
+        <div class="stepper ${f.qty && e >= f.qty ? "done" : ""}"><button data-food="${f.id}:-1" aria-label="Less">−</button><span>${e}</span><button data-food="${f.id}:1" aria-label="More">+</button></div>
+      </div>`; }).join("")}
+      <button class="link" data-act="eat-plan">Mark whole plan eaten</button>
+    </section>`;
+}
+
+function viewTrain(s) {
+  const wd = new Date().getDay();
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  return `
+    <header class="top"><h1>Train</h1><button class="pill-btn sm" data-act="add-workout">+ Workout</button></header>
+    <section class="card glass list">
+      ${order.map((i) => { const d = s.split[i]; return `<div class="li ${i === wd ? "today" : ""}">
+        <div><b>${d.label} · ${esc(d.focus)}</b>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}</div>${i === wd ? `<span class="chip good">Today</span>` : ""}</div>`; }).join("")}
+    </section>
+    <section class="card glass"><h2>Rules</h2><ul class="rules">${s.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></section>
+    <section class="card glass">
+      <div class="row between"><h2>Strength goals</h2><button class="pill-btn sm ghost" data-act="add-pr">+ PR</button></div>
+      ${s.lifts.map((l) => liftRow(l, s)).join("")}
+    </section>`;
+}
+
+function viewSupps(s) {
+  const t = today(), d = store.day(t), done = s.supps.filter((x) => d.supps?.[x.id]).length;
+  const groups = [...new Set(s.supps.map((x) => x.when))];
+  return `
+    <header class="top"><h1>Supplements</h1><span class="chip ${done === s.supps.length ? "good" : ""}">${done}/${s.supps.length}</span></header>
+    ${groups.map((g) => `<section class="card glass list"><p class="label">${esc(g)}</p>
+      ${s.supps.filter((x) => x.when === g).map((x) => `<button class="li check ${d.supps?.[x.id] ? "on" : ""}" data-supp="${x.id}">
+        <span class="box"></span><div><b>${esc(x.name)}</b><p class="muted">${esc(x.dose)}${x.note ? ` · ${esc(x.note)}` : ""}</p></div></button>`).join("")}
+    </section>`).join("")}
+    <p class="hint center">Resets every day at midnight.</p>`;
+}
+
+/* ---------- modal forms ---------- */
+function modal(title, fields, onSave, extra = "") {
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet";
+  dlg.innerHTML = `<form method="dialog">
+    <div class="row between"><h2>${title}</h2><button type="button" class="x" data-close aria-label="Close">×</button></div>
+    ${fields.map((f) => f.type === "select"
+      ? `<label>${f.label}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${v}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+      : `<label>${f.label}<input name="${f.name}" type="${f.type || "text"}" ${f.type === "number" ? `inputmode="decimal" step="any"` : ""} value="${esc(f.value ?? "")}" ${f.required ? "required" : ""} placeholder="${esc(f.placeholder || "")}"></label>`).join("")}
+    ${extra}
+    <button class="pill-btn full" value="save">Save</button>
+  </form>`;
+  document.body.append(dlg);
+  dlg.showModal();
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    for (const f of fields) if (f.type === "number") fd[f.name] = fd[f.name] === "" ? null : Number(fd[f.name]);
+    await onSave(fd, dlg);
+    dlg.close();
+  });
+  setTimeout(() => dlg.querySelector("input")?.focus(), 50);
+  return dlg;
+}
+
+const actions = {
+  "add-weighin": () => modal("Weigh-in", [
+    { name: "weight", label: "Weight (lb)", type: "number", required: true, value: currentWeight() },
+    { name: "date", label: "Date", type: "date", value: today(), required: true }
+  ], (d) => store.add("weighins", d)),
+
+  "add-pr": () => modal("New PR", [
+    { name: "lift", label: "Lift", type: "select", options: store.settings.lifts.map((l) => [l.id, l.name]), value: "bench" },
+    { name: "weight", label: "Weight (lb)", type: "number", required: true },
+    { name: "reps", label: "Reps", type: "number", value: 1, required: true },
+    { name: "date", label: "Date", type: "date", value: today(), required: true }
+  ], (d) => store.add("prs", d)),
+
+  "add-workout": () => {
+    const s = store.settings.split[new Date().getDay()];
+    return modal("Workout", [
+      { name: "date", label: "Date", type: "date", value: today(), required: true },
+      { name: "focus", label: "Focus", value: s.focus },
+      { name: "minutes", label: "Duration (min)", type: "number" },
+      { name: "activeCal", label: "Active calories", type: "number" },
+      { name: "avgHr", label: "Avg heart rate", type: "number" },
+      { name: "effort", label: "Effort (1–10)", type: "number" },
+      { name: "note", label: "Notes" }
+    ], (d) => store.add("workouts", d));
+  },
+
+  "edit-food": () => {
+    const food = store.settings.food;
+    const dlg = modal("Daily food plan", [], async (_, dl) => {
+      const rows = [...dl.querySelectorAll(".food-edit")].map((r) => {
+        const v = (k) => r.querySelector(`[name=${k}]`).value;
+        return { id: r.dataset.id, name: v("name").trim(), qty: +v("qty") || 0, cal: +v("cal") || 0, p: +v("p") || 0, c: +v("c") || 0, f: +v("f") || 0 };
+      }).filter((r) => r.name);
+      await store.saveSettings({ food: rows });
+    }, `<p class="hint">Qty/day, then calories, protein, carbs, and fat per unit. Clear a name to remove it.</p>
+      <div class="food-list">${[...food, { id: "new" + Date.now(), name: "", qty: 1, cal: "", p: "", c: "", f: "" }].map((f) => `
+        <div class="food-edit" data-id="${f.id}">
+          <input name="name" value="${esc(f.name)}" placeholder="Add an item">
+          <div class="nums">${["qty", "cal", "p", "c", "f"].map((k) => `<label class="tiny">${{ qty: "Qty", cal: "Cal", p: "P", c: "C", f: "F" }[k]}<input name="${k}" inputmode="decimal" value="${f[k]}"></label>`).join("")}</div>
+        </div>`).join("")}</div>`);
+    return dlg;
+  },
+
+  "eat-plan": () => {
+    const food = {}; store.settings.food.forEach((f) => (food[f.id] = f.qty));
+    store.setDay(today(), { food });
+  },
+
+  settings: () => {
+    const s = store.settings, p = s.profile, m = s.macros;
+    const liftFields = s.lifts.flatMap((l) => [
+      { name: `y_${l.id}`, label: `${l.name}: Dec 31 goal`, type: "number", value: l.goalYear },
+      { name: `e_${l.id}`, label: `${l.name}: school-year goal`, type: "number", value: l.goalEosy }
+    ]);
+    modal("Settings", [
+      { name: "goalLabel", label: "Goal", value: p.goalLabel },
+      { name: "preCut", label: "Pre-cut weight", type: "number", value: p.preCut },
+      { name: "start", label: "Recomp start weight", type: "number", value: p.start },
+      { name: "goal", label: "Goal weight", type: "number", value: p.goal },
+      { name: "cal", label: "Calories goal", type: "number", value: m.cal },
+      { name: "p", label: "Protein goal (g)", type: "number", value: m.p },
+      { name: "c", label: "Carbs goal (g)", type: "number", value: m.c },
+      { name: "f", label: "Fat goal (g)", type: "number", value: m.f },
+      ...liftFields,
+      { name: "eosyDate", label: "End of school year", type: "date", value: s.eosyDate }
+    ], (d) => store.saveSettings({
+      profile: { ...p, goalLabel: d.goalLabel, preCut: d.preCut, start: d.start, goal: d.goal },
+      macros: { cal: d.cal, p: d.p, c: d.c, f: d.f },
+      lifts: s.lifts.map((l) => ({ ...l, goalYear: d[`y_${l.id}`], goalEosy: d[`e_${l.id}`] ?? l.goalEosy })),
+      eosyDate: d.eosyDate
+    }), `<p class="hint">Signed in as ${esc(store.user?.email)}</p>
+      <button type="button" class="pill-btn ghost full" data-act="appearance">🎨 Appearance</button>
+      <div class="row gap"><button type="button" class="pill-btn ghost" data-act="export">Export data</button>
+      <button type="button" class="pill-btn ghost danger" data-act="signout">${DEMO ? "Reset demo" : "Sign out"}</button></div>`);
+  },
+
+  appearance: () => { document.querySelector("dialog[open]")?.close(); appearanceSheet(); },
+
+  export: () => {
+    const blob = new Blob([JSON.stringify({ settings: store.settings, weighins: store.list("weighins"), prs: store.list("prs"), workouts: store.list("workouts") }, null, 2)], { type: "application/json" });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `rj-fit-${today()}.json` });
+    a.click();
+  },
+
+  signout: () => (DEMO ? confirm("Reset demo data?") && store.reset() : store.signOut())
+};
+
+
+/* ---------- drag the tab bar bubble ---------- */
+let drag = null, suppressClick = false;
+document.addEventListener("pointerdown", (e) => {
+  const bar = e.target.closest(".tabbar");
+  if (!bar) return;
+  drag = { bar, r: bar.getBoundingClientRect(), x0: e.clientX, moved: false, idx: TABS.indexOf(tab), id: e.pointerId };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const { bar, r } = drag;
+  if (!drag.moved && Math.abs(e.clientX - drag.x0) < 6) return;
+  if (!drag.moved) { drag.moved = true; try { bar.setPointerCapture(drag.id); } catch {} }
+  const ind = bar.querySelector(".tab-ind"), w = (r.width - 12) / TABS.length;
+  const x = Math.max(0, Math.min(w * (TABS.length - 1), e.clientX - r.left - 6 - w / 2));
+  ind.classList.remove("moving");
+  ind.classList.add("dragging");
+  ind.style.transform = `translateX(${x}px)`;
+  const idx = Math.round(x / w);
+  if (idx !== drag.idx) {
+    drag.idx = idx;
+    bar.querySelectorAll(".tab").forEach((t, i) => t.classList.toggle("on", i === idx));
+  }
+});
+function endDrag() {
+  if (!drag) return;
+  const { bar, moved, idx } = drag;
+  drag = null;
+  if (!moved) return;
+  suppressClick = true;
+  setTimeout(() => (suppressClick = false), 50);
+  const ind = bar.querySelector(".tab-ind");
+  ind.classList.remove("dragging");
+  ind.style.setProperty("--i", idx);
+  ind.style.transform = "";
+  setTimeout(() => {
+    tab = TABS[idx]; lastTab = tab;
+    localStorage.setItem("rjfit-tab", tab);
+    render(); scrollTo(0, 0);
+  }, 320);
+}
+document.addEventListener("pointerup", endDrag);
+document.addEventListener("pointercancel", endDrag);
+
+/* ---------- events ---------- */
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp]");
+  if (!el) return;
+  if (suppressClick && el.closest(".tabbar")) return;
+  if (el.dataset.tab) { tab = el.dataset.tab; localStorage.setItem("rjfit-tab", tab); render(); scrollTo(0, 0); }
+  else if (el.dataset.act) actions[el.dataset.act]?.();
+  else if (el.dataset.seg) { logSeg = el.dataset.seg; render(); }
+  else if (el.dataset.del) { const [c, id] = el.dataset.del.split(":"); if (confirm("Delete this entry?")) store.remove(c, id); }
+  else if (el.dataset.food) {
+    const [id, delta] = el.dataset.food.split(":"); const d = store.day(today());
+    const food = { ...(d.food || {}) }; food[id] = Math.max(0, (food[id] || 0) + Number(delta));
+    store.setDay(today(), { food });
+  } else if (el.dataset.supp) {
+    const d = store.day(today()); const supps = { ...(d.supps || {}) }; supps[el.dataset.supp] = !supps[el.dataset.supp];
+    store.setDay(today(), { supps });
+  }
+});
+
+function viewLogin() {
+  app.innerHTML = `<main class="login">
+    <img src="icons/icon-192.png" alt="" width="88" height="88">
+    <h1>RJ Fit</h1><p class="muted">Private. Sign in to continue.</p>
+    ${authError ? `<p class="error">${esc(authError)}</p>` : ""}
+    ${rulesHelp ? `<pre class="code">match /users/{uid}/{doc=**} {
+  allow read, write: if request.auth != null
+    && request.auth.uid == uid;
+}
+match /users/{uid} {
+  allow read, write: if request.auth != null
+    && request.auth.uid == uid;
+}</pre><p class="muted">Firebase console → Firestore Database → Rules. Paste inside the existing <b>match /databases/{database}/documents</b> block, then Publish and reload.</p>` : ""}
+    <button class="pill-btn full" id="signin">Sign in with Google</button></main>`;
+  $("#signin").onclick = () => store.signIn().catch((e) => { authError = e.message; viewLogin(); });
+}
+
+(async () => {
+  app.innerHTML = `<main class="login"><p class="muted">Loading…</p></main>`;
+  store = await createStore(({ user, error, rulesBlocked }) => {
+    if (error) authError = error;
+    rulesHelp = !!rulesBlocked;
+    if (!user) return viewLogin();
+    render();
+  });
+  store.onChange(() => { if (store.user && store.settings) render(); });
+})();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
