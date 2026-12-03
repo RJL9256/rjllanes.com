@@ -1,4 +1,5 @@
 import { createStore, dayKey, DEMO } from "./store.js";
+import { DEFAULT_SETTINGS } from "./seed.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $("#app");
@@ -373,20 +374,70 @@ function viewFood(s) {
     </section>`;
 }
 
+// A saved split from before exercises existed falls back to the program's exercises for that day.
+function exercisesFor(s, i) { return s.split[i].exercises ?? DEFAULT_SETTINGS.split[i].exercises ?? []; }
+
 function viewTrain(s) {
   const wd = new Date().getDay();
   const order = [1, 2, 3, 4, 5, 6, 0];
   return `
     <header class="top"><h1>Train</h1><button class="pill-btn sm" data-act="add-workout">+ Workout</button></header>
     <section class="card glass list">
-      ${order.map((i) => { const d = s.split[i]; return `<div class="li ${i === wd ? "today" : ""}">
-        <div><b>${d.label} · ${esc(d.focus)}</b>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}</div>${i === wd ? `<span class="chip good">Today</span>` : ""}</div>`; }).join("")}
+      ${order.map((i) => { const d = s.split[i], ex = exercisesFor(s, i); return `<button class="li day ${i === wd ? "today" : ""}" data-day="${i}">
+        <div><b>${d.label} · ${esc(d.focus)}</b><p class="muted">${ex.length ? `${ex.length} exercises · ${ex.reduce((n, e) => n + (parseInt(e.sets) || 0), 0)} working sets` : esc(d.note || "Rest")}</p></div>
+        ${i === wd ? `<span class="chip good">Today</span>` : ""}<span class="chev">›</span></button>`; }).join("")}
     </section>
-    <section class="card glass"><h2>Rules</h2><ul class="rules">${s.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></section>
     <section class="card glass">
       <div class="row between"><h2>Strength goals</h2><button class="pill-btn sm ghost" data-act="add-pr">+ PR</button></div>
       ${s.lifts.map((l) => liftRow(l, s)).join("")}
     </section>`;
+}
+
+function daySheet(i) {
+  let editing = false;
+  const s = store.settings, d = s.split[i];
+  let ex = structuredClone(exercisesFor(s, i));
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet";
+  const draw = () => {
+    dlg.innerHTML = `<div class="row between"><div><p class="eyebrow">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i]}</p><h2 class="sheet-title">${esc(d.focus)}</h2></div>
+        <div class="row gap"><button class="pill-btn sm ghost" data-edit>${editing ? "Done" : "Edit"}</button><button class="x" data-x aria-label="Close">×</button></div></div>
+      ${editing ? `
+        <p class="hint">Name, sets, reps, and a note for each exercise. Clear a name to remove it.</p>
+        <div class="ex-edit-list">${[...ex, { name: "", sets: "2", reps: "6–10", note: "" }].map((e, k) => `
+          <div class="ex-edit" data-k="${k}">
+            <input name="name" value="${esc(e.name)}" placeholder="Add an exercise">
+            <div class="ex-nums"><label class="tiny">Sets<input name="sets" value="${esc(e.sets)}"></label><label class="tiny">Reps<input name="reps" value="${esc(e.reps)}"></label></div>
+            <input name="note" value="${esc(e.note)}" placeholder="Note (optional)">
+          </div>`).join("")}</div>
+        <button class="pill-btn full" data-save>Save</button>`
+      : ex.length ? `<div class="ex-list">${ex.map((e, k) => `
+          <div class="ex"><span class="ex-n">${k + 1}</span>
+            <div><b>${esc(e.name)}</b>${e.note ? `<p class="muted">${esc(e.note)}</p>` : ""}</div>
+            <span class="ex-sr"><b>${esc(e.sets)}</b><span class="muted"> × </span><b>${esc(e.reps)}</b></span></div>`).join("")}</div>
+          <p class="hint">Every working set to 0–1 reps in reserve. Hit the top of the range on all sets, then add weight.</p>`
+      : `<p class="hint">Rest day. ${esc(d.note || "")}</p>`}`;
+  };
+  const collect = () => [...dlg.querySelectorAll(".ex-edit")].map((r) => {
+    const v = (k) => r.querySelector(`[name=${k}]`).value.trim();
+    return { name: v("name"), sets: v("sets"), reps: v("reps"), note: v("note") };
+  }).filter((e) => e.name);
+  draw();
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.stopPropagation();
+    if ("x" in b.dataset) dlg.close();
+    else if ("edit" in b.dataset) { if (editing) ex = collect(); editing = !editing; draw(); }
+    else if ("save" in b.dataset) {
+      ex = collect();
+      const split = store.settings.split.map((day, k) => ({ ...day, exercises: k === i ? ex : exercisesFor(store.settings, k) }));
+      await store.saveSettings({ split });
+      editing = false; draw();
+    }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 function viewSupps(s) {
@@ -407,9 +458,9 @@ function modal(title, fields, onSave, extra = "") {
   dlg.className = "sheet";
   dlg.innerHTML = `<form method="dialog">
     <div class="row between"><h2>${title}</h2><button type="button" class="x" data-close aria-label="Close">×</button></div>
-    ${fields.map((f) => f.type === "select"
-      ? `<label>${f.label}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${v}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
-      : `<label>${f.label}<input name="${f.name}" type="${f.type || "text"}" ${f.type === "number" ? `inputmode="decimal" step="any"` : ""} value="${esc(f.value ?? "")}" ${f.required ? "required" : ""} placeholder="${esc(f.placeholder || "")}"></label>`).join("")}
+    <div class="fields">${fields.map((f) => f.type === "select"
+      ? `<label class="${f.half ? "half" : ""}">${f.label}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${v}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+      : `<label class="${f.half ? "half" : ""}">${f.label}<input name="${f.name}" type="${f.type || "text"}" ${f.type === "number" ? `inputmode="decimal" step="any"` : ""} value="${esc(f.value ?? "")}" ${f.required ? "required" : ""} placeholder="${esc(f.placeholder || "")}"></label>`).join("")}</div>
     ${extra}
     <button class="pill-btn full" value="save">Save</button>
   </form>`;
@@ -436,8 +487,8 @@ const actions = {
 
   "add-pr": () => modal("New PR", [
     { name: "lift", label: "Lift", type: "select", options: store.settings.lifts.map((l) => [l.id, l.name]), value: "bench" },
-    { name: "weight", label: "Weight (lb)", type: "number", required: true },
-    { name: "reps", label: "Reps", type: "number", value: 1, required: true },
+    { name: "weight", label: "Weight (lb)", type: "number", required: true, half: true },
+    { name: "reps", label: "Reps", type: "number", value: 1, required: true, half: true },
     { name: "date", label: "Date", type: "date", value: today(), required: true }
   ], (d) => store.add("prs", d)),
 
@@ -446,10 +497,10 @@ const actions = {
     return modal("Workout", [
       { name: "date", label: "Date", type: "date", value: today(), required: true },
       { name: "focus", label: "Focus", value: s.focus },
-      { name: "minutes", label: "Duration (min)", type: "number" },
-      { name: "activeCal", label: "Active calories", type: "number" },
-      { name: "avgHr", label: "Avg heart rate", type: "number" },
-      { name: "effort", label: "Effort (1–10)", type: "number" },
+      { name: "minutes", label: "Duration (min)", type: "number", half: true },
+      { name: "activeCal", label: "Active calories", type: "number", half: true },
+      { name: "avgHr", label: "Avg heart rate", type: "number", half: true },
+      { name: "effort", label: "Effort (1–10)", type: "number", half: true },
       { name: "note", label: "Notes" }
     ], (d) => store.add("workouts", d));
   },
@@ -568,12 +619,13 @@ document.addEventListener("pointercancel", endDrag);
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range]");
+  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day]");
   if (!el) return;
   if (suppressClick && el.closest(".tabbar")) return;
   if (el.dataset.tab) { tab = el.dataset.tab; localStorage.setItem("rjfit-tab", tab); render(); scrollTo(0, 0); }
   else if (el.dataset.act) actions[el.dataset.act]?.();
   else if (el.dataset.seg) { logSeg = el.dataset.seg; render(); }
+  else if (el.dataset.day) daySheet(Number(el.dataset.day));
   else if (el.dataset.range) { range = el.dataset.range; localStorage.setItem("rjfit-range", range); render(); }
   else if (el.dataset.del) { const [c, id] = el.dataset.del.split(":"); if (confirm("Delete this entry?")) store.remove(c, id); }
   else if (el.dataset.food) {

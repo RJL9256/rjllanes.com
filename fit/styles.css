@@ -193,7 +193,15 @@ dialog.sheet::before { content: ""; display: block; width: 38px; height: 5px; bo
 dialog.sheet::backdrop { background: rgba(0, 0, 0, .45); backdrop-filter: blur(4px); }
 dialog form { display: grid; gap: 12px; }
 dialog label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
-dialog input, dialog select { background: rgba(255,255,255,.07); border: 1px solid var(--line); border-radius: 14px; padding: 12px 13px; font-size: 16px; width: 100%; }
+dialog input, dialog select { background: rgba(255,255,255,.07); border: 1px solid var(--line); border-radius: 14px; padding: 12px 13px; font-size: 16px; width: 100%; max-width: 100%; min-width: 0; display: block; box-sizing: border-box; -webkit-appearance: none; appearance: none; text-align: left; color: var(--text); min-height: 48px; }
+dialog select { padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 15px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+dialog input[type=date] { display: flex; align-items: center; }
+dialog input::-webkit-date-and-time-value { text-align: left; margin: 0; }
+dialog input::-webkit-calendar-picker-indicator { filter: invert(1) opacity(.6); }
+dialog form > *, .fields > * { min-width: 0; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fields > label { grid-column: 1 / -1; }
+.fields > label.half { grid-column: auto; }
 dialog input:focus, dialog select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .food-list { display: grid; gap: 10px; }
 .food-edit { display: grid; gap: 6px; background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
@@ -266,3 +274,20 @@ dialog .color-row input[type=color] { -webkit-appearance: none; appearance: none
 @media (min-width: 1400px) {
   .view { max-width: 1320px; }
 }
+
+/* Train: tappable days and the day sheet */
+button.li.day { cursor: pointer; text-align: left; }
+.li.day .chev { color: var(--muted); font-size: 22px; line-height: 1; margin-left: 2px; }
+.li.day:active { opacity: .7; }
+.sheet-title { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.ex-list { display: grid; margin: 6px 0 4px; }
+.ex { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.ex:last-child { border-bottom: 0; }
+.ex > div { min-width: 0; display: grid; gap: 2px; }
+.ex-n { width: 26px; height: 26px; border-radius: 99px; background: rgba(255,255,255,.08); display: grid; place-items: center; font-size: 12px; font-weight: 800; color: var(--muted); }
+.ex-sr { white-space: nowrap; font-variant-numeric: tabular-nums; background: rgba(255,255,255,.07); border-radius: 99px; padding: 5px 11px; font-size: 14px; }
+.ex-sr b { color: var(--accent); }
+.ex-edit-list { display: grid; gap: 10px; margin: 8px 0 12px; }
+.ex-edit { display: grid; gap: 6px; background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
+.ex-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ex-edit input { min-height: 42px; padding: 9px 11px; }

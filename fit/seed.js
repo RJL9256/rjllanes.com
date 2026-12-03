@@ -11,13 +11,40 @@ export const DEFAULT_SETTINGS = {
   ],
   // index = JS weekday (0 = Sunday)
   split: [
-    { label: "Sun", focus: "Rest", note: "10k+ steps" },
-    { label: "Mon", focus: "Pull", note: "" },
-    { label: "Tue", focus: "Push", note: "Barbell bench in place of Smith incline" },
-    { label: "Wed", focus: "Legs", note: "" },
-    { label: "Thu", focus: "Arms & delts", note: "Side delts get a 2nd hit this week" },
-    { label: "Fri", focus: "Rest", note: "10k+ steps" },
-    { label: "Sat", focus: "Rest", note: "10k+ steps" }
+    { label: "Sun", focus: "Rest", note: "10k+ steps", exercises: [] },
+    { label: "Mon", focus: "Pull", note: "", exercises: [
+      { name: "Wide-grip lat pulldown", sets: "2", reps: "5–9", note: "Full stretch at the top every rep" },
+      { name: "T-bar row ⟷ Kelso shrug", sets: "2", reps: "5–9 each", note: "Superset · chest-supported if available" },
+      { name: "Single-arm cable row", sets: "2", reps: "6–10", note: "Pull elbow toward your hip for lats" },
+      { name: "Reverse pec deck", sets: "2", reps: "6–10", note: "Rear delts; don't shrug" },
+      { name: "Seated dumbbell curl", sets: "2", reps: "6–10", note: "Slow negatives" },
+      { name: "Cable hammer curl", sets: "1", reps: "6–10", note: "Rope attachment" }
+    ] },
+    { label: "Tue", focus: "Push", note: "Barbell bench in place of Smith incline", exercises: [
+      { name: "Barbell bench press", sets: "2", reps: "5–9", note: "In place of Smith incline, to protect your bench" },
+      { name: "Machine chest press", sets: "2", reps: "5–9", note: "Deep stretch, controlled" },
+      { name: "Pec deck / machine fly", sets: "2", reps: "6–10", note: "Pause in the stretch" },
+      { name: "Machine shoulder press", sets: "1", reps: "5–9", note: "One all-out set" },
+      { name: "Cable lateral raise", sets: "2", reps: "6–10", note: "Cable behind you for stretch" },
+      { name: "Single-arm cable triceps extension", sets: "2", reps: "6–10", note: "Overhead angle for long head" }
+    ] },
+    { label: "Wed", focus: "Legs", note: "", exercises: [
+      { name: "Standing calf raise", sets: "2", reps: "6–10", note: "Pause 1–2 sec at the bottom" },
+      { name: "Leg extension", sets: "2", reps: "6–10", note: "Pre-exhausts quads, warms the knees" },
+      { name: "Hack squat (or leg press)", sets: "2", reps: "5–9", note: "Main quad lift; go deep" },
+      { name: "Seated hamstring curl", sets: "2", reps: "6–10", note: "Lean forward for more stretch" },
+      { name: "Stiff-leg deadlift", sets: "2", reps: "5–9", note: "Hips back, slight knee bend" },
+      { name: "Hip adductor machine", sets: "1–2", reps: "6–10", note: "Big muscle, often skipped" }
+    ] },
+    { label: "Thu", focus: "Arms & delts", note: "Side delts get a 2nd hit this week", exercises: [
+      { name: "EZ-bar preacher curl ⟷ Smith JM press", sets: "2", reps: "5–9 each", note: "Superset · heaviest arm work first" },
+      { name: "Bayesian cable curl ⟷ Triceps pushdown", sets: "2", reps: "6–10 each", note: "Superset · face away from the cable for curls" },
+      { name: "Dumbbell hammer curl", sets: "1–2", reps: "6–10", note: "Brachialis / forearm thickness" },
+      { name: "Machine lateral raise", sets: "2", reps: "6–10", note: "Second delt hit of the week" },
+      { name: "Reverse pec deck", sets: "1", reps: "6–10", note: "Optional if time allows" }
+    ] },
+    { label: "Fri", focus: "Rest", note: "10k+ steps", exercises: [] },
+    { label: "Sat", focus: "Rest", note: "10k+ steps", exercises: [] }
   ],
   rules: [
     "2 sets of 5–9 reps per exercise, taken to failure",
