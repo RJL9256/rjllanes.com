@@ -144,26 +144,34 @@ function sheetHead(title, eyebrow = "", extra = "") {
 }
 
 /* ---------- render ---------- */
+const TAB_ICONS = [["home", "Home", "M3 11l9-8 9 8v10a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"],
+  ["log", "Log", "M4 19h16M7 16V9m5 7V5m5 11v-4"],
+  ["food", "Food", "M7 3v8a3 3 0 006 0V3M10 3v18M17 3c-1.5 2-2 4-2 6s1 3 2 3v9"],
+  ["train", "Train", "M6 8v8M3 10v4m15-6v8m3-6v4M6 12h12"],
+  ["supps", "Supps", "M9 4h6v4a6 6 0 01-6 0zM8 8l-2 12h12L16 8"]];
+
 function render() {
   if (!store?.settings) return;
   const s = store.settings;
   if (!document.querySelector('dialog[open]')) applyTheme(s.theme);
   const views = { home: viewHome, log: viewLog, food: viewFood, train: viewTrain, supps: viewSupps };
-  app.innerHTML = `
-    <main class="view">${(views[tab] || viewHome)(s)}</main>
-    <div class="bg"><i></i><i></i><i></i></div><nav class="tabbar glass lens"><span class="tab-ind" style="--i:${TABS.indexOf(lastTab)}"></span>
-      ${[["home", "Home", "M3 11l9-8 9 8v10a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"],
-         ["log", "Log", "M4 19h16M7 16V9m5 7V5m5 11v-4"],
-         ["food", "Food", "M7 3v8a3 3 0 006 0V3M10 3v18M17 3c-1.5 2-2 4-2 6s1 3 2 3v9"],
-         ["train", "Train", "M6 8v8M3 10v4m15-6v8m3-6v4M6 12h12"],
-         ["supps", "Supps", "M9 4h6v4a6 6 0 01-6 0zM8 8l-2 12h12L16 8"]]
-        .map(([id, label, d]) => `<button class="tab ${tab === id ? "on" : ""}" data-tab="${id}" aria-label="${label}">
-          <svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${label}</span></button>`).join("")}
-    </nav>`;
-  const cur = TABS.indexOf(tab);
+  let nav = app.querySelector(".tabbar");
+  if (!nav) {
+    // First paint (or after the sign-in screen): build the shell once. Later renders only swap the page.
+    app.innerHTML = `<main class="view"></main><div class="bg"><i></i><i></i><i></i></div>
+      <nav class="tabbar glass lens"><span class="tab-ind" style="--i:${TABS.indexOf(tab)}"></span>
+      ${TAB_ICONS.map(([id, label, d]) => `<button class="tab" data-tab="${id}" aria-label="${label}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${label}</span></button>`).join("")}
+      </nav>`;
+    nav = app.querySelector(".tabbar");
+    lastTab = tab;
+  }
+  app.querySelector("main.view").innerHTML = (views[tab] || viewHome)(s);
+  if (drag?.moved) return; // the finger owns the bubble right now
+  nav.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   if (lastTab !== tab) {
-    const ind = $(".tab-ind");
-    requestAnimationFrame(() => requestAnimationFrame(() => { ind.style.setProperty("--i", cur); ind.classList.add("moving"); }));
+    const ind = nav.querySelector(".tab-ind");
+    ind.style.setProperty("--i", TABS.indexOf(tab));
+    ind.classList.remove("moving"); void ind.offsetWidth; ind.classList.add("moving");
     lastTab = tab;
   }
 }
@@ -585,47 +593,71 @@ let drag = null, suppressClick = false;
 document.addEventListener("pointerdown", (e) => {
   const bar = e.target.closest(".tabbar");
   if (!bar) return;
-  drag = { bar, r: bar.getBoundingClientRect(), x0: e.clientX, y0: e.clientY, moved: false, idx: TABS.indexOf(tab), id: e.pointerId };
+  const r = bar.getBoundingClientRect(), vert = r.height > r.width;
+  const w = ((vert ? r.height : r.width) - 12) / TABS.length;
+  drag = { bar, r, vert, w, ind: bar.querySelector(".tab-ind"), x0: e.clientX, y0: e.clientY, moved: false,
+    idx: TABS.indexOf(tab), id: e.pointerId, cur: TABS.indexOf(tab) * w, target: TABS.indexOf(tab) * w, hist: [], raf: 0 };
 });
+
+// Past either end the bubble meets growing resistance and can never hang out more than a quarter of itself.
+function rubber(raw, max, spill) {
+  if (raw < 0) return -spill * (1 - Math.exp(raw / spill));
+  if (raw > max) return max + spill * (1 - Math.exp(-(raw - max) / spill));
+  return raw;
+}
+function dragFrame() {
+  if (!drag?.moved) return;
+  const d = drag;
+  d.cur += (d.target - d.cur) * 0.38; // ease toward the finger each frame instead of jumping
+  if (Math.abs(d.target - d.cur) < 0.1) d.cur = d.target;
+  d.ind.style.translate = d.vert ? `0 ${d.cur.toFixed(2)}px` : `${d.cur.toFixed(2)}px 0`;
+  const idx = Math.max(0, Math.min(TABS.length - 1, Math.round(d.cur / d.w)));
+  if (idx !== d.idx) {
+    d.idx = idx;
+    d.bar.querySelectorAll(".tab").forEach((t, i) => t.classList.toggle("on", i === idx));
+  }
+  d.raf = requestAnimationFrame(dragFrame);
+}
 document.addEventListener("pointermove", (e) => {
   if (!drag) return;
-  const { bar, r } = drag;
-  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
-  if (!drag.moved) { drag.moved = true; try { bar.setPointerCapture(drag.id); } catch {} }
-  const vert = r.height > r.width, ind = bar.querySelector(".tab-ind");
-  const w = ((vert ? r.height : r.width) - 12) / TABS.length;
-  const pos = vert ? e.clientY - r.top : e.clientX - r.left;
-  // Bubble may overhang the bar by a quarter of its size at either end.
-  // (accounts for the bar's 6px padding and the 1.15× lift so exactly 1/4 of the lifted bubble hangs out)
-  const spill = w * 0.2125 + 6;
-  const x = Math.max(-spill, Math.min(w * (TABS.length - 1) + spill, pos - 6 - w / 2));
-  ind.classList.remove("moving");
-  ind.classList.add("dragging");
-  ind.style.transition = "scale .3s cubic-bezier(.3,1.6,.5,1), background .2s";
-  ind.style.translate = vert ? `0 ${x}px` : `${x}px 0`;
-  const idx = Math.max(0, Math.min(TABS.length - 1, Math.round(x / w)));
-  if (idx !== drag.idx) {
-    drag.idx = idx;
-    bar.querySelectorAll(".tab").forEach((t, i) => t.classList.toggle("on", i === idx));
+  const d = drag;
+  if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+  if (!d.moved) {
+    d.moved = true;
+    try { d.bar.setPointerCapture(d.id); } catch {}
+    d.ind.classList.remove("moving");
+    d.ind.classList.add("dragging");
+    d.ind.style.transition = "scale .35s cubic-bezier(.3,1.5,.5,1), background .25s";
+    d.raf = requestAnimationFrame(dragFrame);
   }
+  const pos = d.vert ? e.clientY - d.r.top : e.clientX - d.r.left;
+  // (accounts for the bar's 6px padding and the 1.15× lift so exactly 1/4 of the lifted bubble hangs out)
+  const spill = d.w * 0.2125 + 6;
+  d.target = rubber(pos - 6 - d.w / 2, d.w * (TABS.length - 1), spill);
+  const now = performance.now();
+  d.hist.push([now, d.target]);
+  while (d.hist.length > 2 && now - d.hist[0][0] > 90) d.hist.shift();
 });
 function endDrag() {
   if (!drag) return;
-  const { bar, moved, idx } = drag;
+  const d = drag;
   drag = null;
-  if (!moved) return;
+  cancelAnimationFrame(d.raf);
+  if (!d.moved) return;
   suppressClick = true;
   setTimeout(() => (suppressClick = false), 50);
-  const ind = bar.querySelector(".tab-ind");
-  ind.classList.remove("dragging");
-  ind.style.transition = "";
-  ind.style.setProperty("--i", idx);
-  ind.style.translate = "";
-  setTimeout(() => {
-    tab = TABS[idx]; lastTab = tab;
-    localStorage.setItem("rjfit-tab", tab);
-    render(); scrollTo(0, 0);
-  }, 320);
+  // A quick flick carries the bubble on to the next tab.
+  const [t0, x0] = d.hist[0] || [0, d.cur], [t1, x1] = d.hist[d.hist.length - 1] || [1, d.cur];
+  const v = t1 > t0 ? (x1 - x0) / (t1 - t0) : 0;
+  const idx = Math.max(0, Math.min(TABS.length - 1, Math.round((d.cur + v * 110) / d.w)));
+  d.ind.classList.remove("dragging");
+  d.ind.style.transition = "";
+  d.ind.style.setProperty("--i", idx);
+  d.ind.style.translate = ""; // glides from where it is to the tab, on the bar's own spring
+  d.bar.querySelectorAll(".tab").forEach((t, i) => t.classList.toggle("on", i === idx));
+  tab = TABS[idx]; lastTab = tab;
+  localStorage.setItem("rjfit-tab", tab);
+  render(); scrollTo(0, 0);
 }
 document.addEventListener("pointerup", endDrag);
 document.addEventListener("pointercancel", endDrag);
