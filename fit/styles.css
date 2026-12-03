@@ -225,3 +225,43 @@ dialog .color-row input[type=color] { -webkit-appearance: none; appearance: none
 .color-row small { font-weight: 500; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .tab-ind, .tab-ind.moving, .glass { transition: none; animation: none; } }
 .code { text-align: left; background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 14px; padding: 12px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; width: 100%; }
+
+/* MacroFactor-style weight panel */
+.warn-t { color: var(--warn); }
+.unit { font-size: 14px; color: var(--muted); font-weight: 600; }
+.chart .scale-line { stroke: rgba(255,255,255,.28); stroke-width: 1.5; }
+.chips-row { flex-wrap: wrap; row-gap: 10px; }
+.chips { display: inline-flex; gap: 2px; padding: 4px; border-radius: 99px; }
+.chips button { padding: 6px 11px; border-radius: 99px; font-size: 13px; font-weight: 700; color: var(--muted); text-align: center; transition: background .2s, color .2s; }
+.chips button.on { background: var(--text); color: var(--bg); }
+.lg-scale { width: 14px; height: 2px; background: rgba(255,255,255,.45); display: inline-block; border-radius: 2px; }
+.ins { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ins:last-child { border-bottom: 0; }
+.ins-v { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ins-v svg { width: 28px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+
+/* ---------- Desktop ---------- */
+@media (min-width: 900px) {
+  .view { max-width: 1180px; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; align-items: start; gap: 20px; padding: 36px 40px 56px 148px; }
+  .view > .top, .view > .banner, .view > .seg, .view > .span2, .view > .hint { grid-column: 1 / -1; }
+  .view > .seg { max-width: 420px; }
+  h1 { font-size: 40px; }
+  .card { padding: 22px; }
+
+  /* tab bar becomes a floating glass rail on the left */
+  .tabbar { left: 28px; top: 50%; bottom: auto; transform: translateY(-50%); width: 84px; grid-template-columns: 1fr; grid-template-rows: repeat(5, 1fr); border-radius: 42px; }
+  .tab { padding: 14px 0 12px; font-size: 11.5px; }
+  .tab svg { width: 24px; height: 24px; }
+  .tab-ind { left: 6px; right: 6px; width: auto; top: 6px; bottom: auto; height: calc((100% - 12px) / 5); border-radius: 36px; transform: translateY(calc(var(--i) * 100%)); }
+  @keyframes blob { 0% { scale: 1 1; } 35% { scale: .86 1.22; } 70% { scale: 1.04 .96; } 100% { scale: 1 1; } }
+
+  /* sheets become centered glass dialogs */
+  dialog.sheet { margin: auto; max-width: 520px; border-radius: 30px; border-bottom: 1px solid var(--glass-edge); max-height: 86vh; }
+  dialog.sheet::before { display: none; }
+  .bg i:nth-child(1) { width: 560px; height: 560px; }
+  .bg i:nth-child(2) { width: 520px; height: 520px; }
+  .bg i:nth-child(3) { width: 540px; height: 540px; }
+}
+@media (min-width: 1400px) {
+  .view { max-width: 1320px; }
+}

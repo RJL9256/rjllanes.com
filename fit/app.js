@@ -212,18 +212,19 @@ function viewHome(s) {
       ${rings(eaten, s.macros)}
     </section>
 
-    <section class="card glass">
-      <div class="row between"><h2>Weight trend</h2><button class="pill-btn sm" data-act="add-weighin">+ Weigh-in</button></div>
-      <div class="kpis">
-        <div><p class="label">Trend</p><p class="big">${n1(trend)}<small> lb</small></p></div>
-        <div><p class="label">Scale</p><p class="mid">${n1(cur)}</p></div>
-        <div><p class="label">Weekly</p><p class="mid ${wk !== null && wk <= 0 ? "good" : ""}">${wk === null ? "—" : sign(wk)}</p></div>
-      </div>
-      ${chart(tr, p.goal)}
+    <section class="card glass span2">
+      <div class="row between"><h2>Weight Trend</h2><button class="pill-btn sm" data-act="add-weighin">+ Weigh-in</button></div>
+      ${weightPanel(tr, p)}
       <div class="goalbar">
         <div class="row between hint"><span>${p.preCut}</span><span><b class="txt">${n1(Math.max(0, trend - p.goal))} lb</b> to ${p.goal}</span><span>${p.goal}</span></div>
         <div class="bar"><span style="width:${prog}%"></span></div>
       </div>
+    </section>
+
+    <section class="card glass">
+      <div class="row between"><h2>Insights &amp; Data</h2><span class="muted">Trend weight</span></div>
+      <p class="label">Weight changes</p>
+      ${insights(tr)}
     </section>
 
     <section class="grid2">
@@ -249,27 +250,86 @@ function liftRow(l, s) {
   </div>`;
 }
 
-function chart(tr, goal) {
+const RANGES = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "1Y": 365, All: Infinity };
+let range = localStorage.getItem("rjfit-range") || "1M";
+
+function inRange(tr) {
+  if (!tr.length) return tr;
+  const end = +new Date(tr[tr.length - 1].date), days = RANGES[range] ?? 30;
+  const r = tr.filter((x) => end - +new Date(x.date) <= days * 864e5);
+  return r.length >= 2 ? r : tr.slice(-2);
+}
+
+function weightPanel(trAll, p) {
+  const tr = inRange(trAll);
   if (tr.length < 2) return `<p class="hint">Log a couple of weigh-ins to see your trend.</p>`;
-  const W = 340, H = 130, px = 6, py = 10;
+  const avg = tr.reduce((s, x) => s + x.weight, 0) / tr.length;
+  const diff = tr[tr.length - 1].trend - tr[0].trend;
+  return `
+    <div class="kpis">
+      <div><p class="label">Average</p><p class="big">${n1(avg)}<small> lb</small></p></div>
+      <div><p class="label">Difference</p><p class="mid ${diff <= 0 ? "good" : "warn-t"}">${sign(diff)}<small class="unit"> lb</small></p></div>
+      <div><p class="label">Trend now</p><p class="mid">${n1(trAll[trAll.length - 1].trend)}</p></div>
+    </div>
+    <p class="hint">${fmtDate(tr[0].date)} – ${fmtDate(tr[tr.length - 1].date, { month: "short", day: "numeric", year: "numeric" })}</p>
+    ${chart(tr)}
+    <div class="row between chips-row">
+      <div class="chips glass">${Object.keys(RANGES).map((k) => `<button class="${k === range ? "on" : ""}" data-range="${k}">${k}</button>`).join("")}</div>
+      <span class="legend"><i class="lg-scale"></i>Scale <i class="lg-line"></i>Trend</span>
+    </div>`;
+}
+
+function insights(tr) {
+  if (tr.length < 2) return `<p class="hint">More weigh-ins unlock your weekly changes.</p>`;
+  const last = tr[tr.length - 1];
+  return [3, 7, 14, 30].map((d) => {
+    const cutoff = +new Date(last.date) - d * 864e5;
+    const base = [...tr].reverse().find((x) => +new Date(x.date) <= cutoff);
+    if (!base) return `<div class="ins"><span class="muted">${d}-day</span><span class="muted">Not enough data yet</span></div>`;
+    const ch = last.trend - base.trend, down = ch <= 0;
+    return `<div class="ins"><span class="muted">${d}-day</span>
+      <span class="ins-v ${down ? "good" : "warn-t"}"><svg viewBox="0 0 24 12"><path d="${down ? "M1 2 C8 2 14 10 23 10" : "M1 10 C8 10 14 2 23 2"}"/></svg>${sign(ch)} lb</span>
+      <span class="muted">${down ? "Decrease" : "Increase"}</span></div>`;
+  }).join("");
+}
+
+// Smooth curve through points (Catmull-Rom → cubic Bézier), like MacroFactor's charts.
+function smoothPath(pts) {
+  if (pts.length < 3) return pts.map((p, i) => `${i ? "L" : "M"}${p[0]},${p[1]}`).join(" ");
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+function chart(tr) {
+  const wide = matchMedia("(min-width: 900px)").matches;
+  const W = wide ? 860 : 360, H = wide ? 240 : 150, px = 4, py = 12, axisW = wide ? 40 : 30;
   const t0 = +new Date(tr[0].date), t1 = +new Date(tr[tr.length - 1].date);
   const vals = tr.flatMap((x) => [x.weight, x.trend]);
   const lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
-  const X = (d) => px + ((+new Date(d) - t0) / (t1 - t0 || 1)) * (W - px * 2);
+  const X = (d) => px + ((+new Date(d) - t0) / (t1 - t0 || 1)) * (W - px - axisW);
   const Y = (v) => py + (1 - (v - lo) / (hi - lo || 1)) * (H - py * 2);
-  const line = tr.map((x, i) => `${i ? "L" : "M"}${X(x.date).toFixed(1)},${Y(x.trend).toFixed(1)}`).join(" ");
-  const area = `${line} L${X(tr[tr.length - 1].date)},${H} L${X(tr[0].date)},${H} Z`;
-  const last = tr[tr.length - 1];
-  const grid = [lo, (lo + hi) / 2, hi].map((v) => `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${W}" y="${Y(v) - 3}" class="axis" text-anchor="end">${n1(v)}</text>`).join("");
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight trend">
-    <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
-    ${grid}
+  const tp = tr.map((x) => [X(x.date), Y(x.trend)]);
+  const sp = tr.map((x) => [X(x.date), Y(x.weight)]);
+  const tline = smoothPath(tp), sline = smoothPath(sp);
+  const area = `${tline} L${tp[tp.length - 1][0]},${H} L${tp[0][0]},${H} Z`;
+  const ticks = [hi, (lo + hi) / 2, lo];
+  const xl = tr.length <= 8 ? tr : [tr[0], tr[Math.floor(tr.length / 2)], tr[tr.length - 1]];
+  return `<svg class="chart" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Weight trend">
+    <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+    ${ticks.map((v) => `<line x1="0" x2="${W - axisW + 4}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${W}" y="${Y(v) + 3}" class="axis" text-anchor="end">${n1(v)}</text>`).join("")}
     <path d="${area}" fill="url(#ga)"/>
-    ${tr.map((x) => `<circle cx="${X(x.date)}" cy="${Y(x.weight)}" r="3" class="dot"/>`).join("")}
-    <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${X(last.date)}" cy="${Y(last.trend)}" r="5.5" fill="var(--bg)" stroke="var(--accent)" stroke-width="3"/>
-  </svg>
-  <div class="row between hint"><span>${fmtDate(tr[0].date)}</span><span class="legend"><i class="lg-dot"></i>Scale <i class="lg-line"></i>Trend</span><span>${fmtDate(last.date)}</span></div>`;
+    <path d="${sline}" fill="none" class="scale-line"/>
+    ${sp.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.6" class="dot"/>`).join("")}
+    <path d="${tline}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/>
+    ${tp.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === tp.length - 1 ? 5.5 : 3}" fill="var(--bg)" stroke="var(--accent)" stroke-width="${i === tp.length - 1 ? 3 : 2}"/>`).join("")}
+    ${xl.map((x) => `<text x="${X(x.date)}" y="${H + 14}" class="axis" text-anchor="middle">${new Date(x.date + "T12:00").toLocaleDateString("en-US", tr.length <= 8 ? { weekday: "short" } : { month: "short", day: "numeric" })}</text>`).join("")}
+  </svg>`;
 }
 
 function viewLog() {
@@ -288,7 +348,7 @@ function viewLog() {
   return `
     <header class="top"><h1>Log</h1><button class="pill-btn sm" data-act="${add}">+ Add</button></header>
     <div class="seg glass">${Object.entries(segs).map(([k, v]) => `<button class="${k === logSeg ? "on" : ""}" data-seg="${k}">${v}</button>`).join("")}</div>
-    <section class="card glass list">
+    <section class="card glass list span2">
       ${rows.length ? rows.map((r) => `<div class="li">${item[logSeg](r)}<button class="x" data-del="${logSeg}:${r.id}" aria-label="Delete">×</button></div>`).join("") : `<p class="hint">Nothing logged yet.</p>`}
     </section>`;
 }
@@ -461,18 +521,20 @@ let drag = null, suppressClick = false;
 document.addEventListener("pointerdown", (e) => {
   const bar = e.target.closest(".tabbar");
   if (!bar) return;
-  drag = { bar, r: bar.getBoundingClientRect(), x0: e.clientX, moved: false, idx: TABS.indexOf(tab), id: e.pointerId };
+  drag = { bar, r: bar.getBoundingClientRect(), x0: e.clientX, y0: e.clientY, moved: false, idx: TABS.indexOf(tab), id: e.pointerId };
 });
 document.addEventListener("pointermove", (e) => {
   if (!drag) return;
   const { bar, r } = drag;
-  if (!drag.moved && Math.abs(e.clientX - drag.x0) < 6) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
   if (!drag.moved) { drag.moved = true; try { bar.setPointerCapture(drag.id); } catch {} }
-  const ind = bar.querySelector(".tab-ind"), w = (r.width - 12) / TABS.length;
-  const x = Math.max(0, Math.min(w * (TABS.length - 1), e.clientX - r.left - 6 - w / 2));
+  const vert = r.height > r.width, ind = bar.querySelector(".tab-ind");
+  const w = ((vert ? r.height : r.width) - 12) / TABS.length;
+  const pos = vert ? e.clientY - r.top : e.clientX - r.left;
+  const x = Math.max(0, Math.min(w * (TABS.length - 1), pos - 6 - w / 2));
   ind.classList.remove("moving");
   ind.classList.add("dragging");
-  ind.style.transform = `translateX(${x}px)`;
+  ind.style.transform = vert ? `translateY(${x}px)` : `translateX(${x}px)`;
   const idx = Math.round(x / w);
   if (idx !== drag.idx) {
     drag.idx = idx;
@@ -501,12 +563,13 @@ document.addEventListener("pointercancel", endDrag);
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp]");
+  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range]");
   if (!el) return;
   if (suppressClick && el.closest(".tabbar")) return;
   if (el.dataset.tab) { tab = el.dataset.tab; localStorage.setItem("rjfit-tab", tab); render(); scrollTo(0, 0); }
   else if (el.dataset.act) actions[el.dataset.act]?.();
   else if (el.dataset.seg) { logSeg = el.dataset.seg; render(); }
+  else if (el.dataset.range) { range = el.dataset.range; localStorage.setItem("rjfit-range", range); render(); }
   else if (el.dataset.del) { const [c, id] = el.dataset.del.split(":"); if (confirm("Delete this entry?")) store.remove(c, id); }
   else if (el.dataset.food) {
     const [id, delta] = el.dataset.food.split(":"); const d = store.day(today());
@@ -545,5 +608,8 @@ match /users/{uid} {
   });
   store.onChange(() => { if (store.user && store.settings) render(); });
 })();
+
+let wasWide = matchMedia("(min-width: 900px)").matches;
+addEventListener("resize", () => { const w = matchMedia("(min-width: 900px)").matches; if (w !== wasWide) { wasWide = w; render(); } });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
