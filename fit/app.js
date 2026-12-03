@@ -9,7 +9,7 @@ let tab = localStorage.getItem("rjfit-tab") || "home";
 let logSeg = "weighins";
 let authError = "";
 let rulesHelp = false;
-const TABS = ["home", "log", ...(SHOW_FOOD ? ["food"] : []), "train", "supps"];
+const TABS = ["home", "log", ...(SHOW_FOOD ? ["food"] : []), "train", "friends", "supps"];
 if (!TABS.includes(tab)) tab = "home";
 let lastTab = localStorage.getItem("rjfit-tab") || "home";
 
@@ -24,8 +24,8 @@ const byDate = (a, b) => a.date.localeCompare(b.date);
 const pct = (v, max) => Math.max(0, Math.min(100, (v / max) * 100));
 
 function weights() { return [...store.list("weighins")].sort(byDate); }
-function currentWeight() { const w = weights(); return w.length ? w[w.length - 1].weight : store.settings.profile.start; }
-const LIFT_NAMES = { bench: ["bench press", "barbell bench press"], deadlift: ["deadlift", "conventional deadlift"], clean: ["power clean"] };
+function currentWeight() { const w = weights(); return w.length ? w[w.length - 1].weight : (store.settings.profile?.start ?? null); }
+const LIFT_NAMES = { squat: ["squat", "back squat", "barbell squat"], bench: ["bench press", "barbell bench press"], deadlift: ["deadlift", "conventional deadlift"], clean: ["power clean"] };
 function liftBest(id) {
   const lift = store.settings.lifts.find((l) => l.id === id);
   const names = LIFT_NAMES[id] || [norm(lift?.name)];
@@ -37,7 +37,8 @@ function liftBest(id) {
   if (!c.length) return null;
   return c.reduce((a, b) => (b.weight > a.weight || (b.weight === a.weight && b.date > a.date) ? b : a));
 }
-function daysUntil(k) { return Math.ceil((new Date(k + "T00:00") - new Date(today() + "T00:00")) / 864e5); }
+function daysUntil(k) { return k ? Math.ceil((new Date(k + "T00:00") - new Date(today() + "T00:00")) / 864e5) : null; }
+const has = (v) => typeof v === "number" && !isNaN(v);
 
 
 /* ---------- theme ---------- */
@@ -157,13 +158,14 @@ const TAB_ICONS = [["home", "Home", "M3 11l9-8 9 8v10a1 1 0 01-1 1h-5v-6h-6v6H4a
   ["log", "Log", "M4 19h16M7 16V9m5 7V5m5 11v-4"],
   ["food", "Food", "M7 3v8a3 3 0 006 0V3M10 3v18M17 3c-1.5 2-2 4-2 6s1 3 2 3v9"],
   ["train", "Train", "M6 8v8M3 10v4m15-6v8m3-6v4M6 12h12"],
+  ["friends", "Friends", "M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c0-3.3 2.9-5.5 6.5-5.5s6.5 2.2 6.5 5.5M16 4.3a3.5 3.5 0 010 6.4M18 14.8c2.1.6 3.5 2.4 3.5 5.2"],
   ["supps", "Supps", "M9 4h6v4a6 6 0 01-6 0zM8 8l-2 12h12L16 8"]];
 
 function render() {
   if (!store?.settings) return;
   const s = store.settings;
   if (!document.querySelector('dialog[open]')) applyTheme(s.theme);
-  const views = { home: viewHome, log: viewLog, food: viewFood, train: viewTrain, supps: viewSupps };
+  const views = { home: viewHome, log: viewLog, food: viewFood, train: viewTrain, friends: viewFriends, supps: viewSupps };
   let nav = app.querySelector(".tabbar");
   if (!nav) {
     // First paint (or after the sign-in screen): build the shell once. Later renders only swap the page.
@@ -230,10 +232,17 @@ function viewHome(s) {
   const t = today(), split = s.split[new Date().getDay()];
   const d = store.day(t), doneS = s.supps.filter((x) => d.supps?.[x.id]).length;
   const eaten = macroTotals(s.food, (f) => d.food?.[f.id] || 0);
-  const prog = pct(p.preCut - trend, p.preCut - p.goal);
+  const goalSet = has(p.preCut) && has(p.goal) && has(trend) && p.preCut !== p.goal;
+  const prog = goalSet ? pct(p.preCut - trend, p.preCut - p.goal) : 0;
+  const fresh = !w.length && !store.list("workouts").length;
   return `
     ${pageHead("Dashboard", `<button class="icon glass" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>`)}
     ${DEMO ? `<p class="banner glass">Demo mode: saving to this device only.</p>` : ""}
+    ${fresh ? `<section class="card glass span2 welcome">${cardHead(`Welcome${s.profile?.name ? `, ${esc(s.profile.name)}` : ""}`)}
+      <p class="muted">Everything here is private to you. A quick start:</p>
+      <ol class="steps"><li><b>Log a weigh-in</b> to start your trend line.</li><li><b>Set up your week</b> in Train: tap a day, then Edit.</li><li><b>Add friends</b> with their code to share progress live.</li><li><b>Set goals</b> under the gear icon.</li></ol>
+      <div class="row gap"><button class="pill-btn sm" data-act="add-weighin">+ Weigh-in</button><button class="pill-btn sm ghost" data-tab="train">Set up my week</button><button class="pill-btn sm ghost" data-tab="friends">Add friends</button></div>
+    </section>` : ""}
 
     ${SHOW_FOOD ? `<section class="card glass" data-tab="food">
       ${cardHead("Nutrition", '<span class="muted">Today ›</span>')}
@@ -243,15 +252,15 @@ function viewHome(s) {
     <section class="card glass span2">
       ${cardHead("Weight Trend", `<button class="pill-btn sm ghost" data-act="add-weighin">+ Weigh-in</button>`)}
       ${weightPanel(tr, p)}
-      <div class="goalbar">
+      ${goalSet ? `<div class="goalbar">
         <div class="row between hint"><span>${p.preCut}</span><span><b class="txt">${n1(Math.max(0, trend - p.goal))} lb</b> to ${p.goal}</span><span>${p.goal}</span></div>
         <div class="bar"><span style="width:${prog}%"></span></div>
-      </div>
+      </div>` : `<p class="hint">Set a starting and goal weight under the gear icon to track progress toward it.</p>`}
     </section>
 
     <section class="grid2 span2">
       <button class="card glass tile" data-tab="train"><p class="label">Today</p><p class="mid">${esc(split.focus)}</p><p class="hint">${esc(split.note || "Lift day")}</p></button>
-      <button class="card glass tile" data-tab="supps"><p class="label">Supplements</p><p class="mid">${doneS}<span class="muted">/${s.supps.length}</span></p><div class="bar thin"><span style="width:${pct(doneS, s.supps.length)}%"></span></div></button>
+      <button class="card glass tile" data-tab="supps"><p class="label">Supplements</p><p class="mid">${s.supps.length ? `${doneS}<span class="muted">/${s.supps.length}</span>` : "—"}</p>${s.supps.length ? `<div class="bar thin"><span style="width:${pct(doneS, s.supps.length)}%"></span></div>` : `<p class="hint">Add yours</p>`}</button>
     </section>
 
     <section class="card glass">
@@ -264,18 +273,20 @@ function viewHome(s) {
     <section class="card glass">
       ${cardHead("Strength goals", `<button class="pill-btn sm ghost" data-act="add-pr">+ PR</button>`)}
       ${s.lifts.map((l) => liftRow(l, s)).join("")}
-      <p class="hint">${daysUntil(s.eosyDate)} days to end of school year</p>
+      ${has(daysUntil(s.eosyDate)) ? `<p class="hint">${daysUntil(s.eosyDate)} days to ${store.isOwner ? "end of school year" : "your goal date"}</p>` : ""}
     </section>`;
 }
 
 function liftRow(l, s) {
   const best = liftBest(l.id), cur = best?.weight || 0;
+  if (!has(l.goalEosy)) return `<div class="lift"><div class="row between"><p><b>${esc(l.name)}</b> <span class="muted">${best ? fmtDate(best.date) : "no PR yet"}</span></p><p><b>${cur || "—"}</b></p></div>
+    <p class="hint">No goal yet. Set one under the gear icon.</p></div>`;
   const yearMark = l.goalYear ? `<i class="mark" style="left:${pct(l.goalYear, l.goalEosy)}%" title="Dec 31 goal"></i>` : "";
   return `<div class="lift">
     <div class="row between"><p><b>${esc(l.name)}</b> <span class="muted">${best ? fmtDate(best.date) : "no PR yet"}</span></p>
       <p><b>${cur}</b><span class="muted"> / ${l.goalEosy}</span></p></div>
     <div class="bar">${yearMark}<span style="width:${pct(cur, l.goalEosy)}%"></span></div>
-    <p class="hint">${l.goalYear ? `${l.goalYear} by Dec 31 (${Math.max(0, l.goalYear - cur)} to go) · ` : ""}${Math.max(0, l.goalEosy - cur)} lb to school-year goal</p>
+    <p class="hint">${l.goalYear ? `${l.goalYear} by Dec 31 (${Math.max(0, l.goalYear - cur)} to go) · ` : ""}${Math.max(0, l.goalEosy - cur)} lb to ${store.isOwner ? "school-year" : "long-term"} goal</p>
   </div>`;
 }
 
@@ -427,11 +438,13 @@ function daySheet(i) {
   let editing = false;
   const s = store.settings, d = s.split[i];
   let ex = structuredClone(exercisesFor(s, i));
+  let focusDraft = d.focus;
   const dlg = document.createElement("dialog");
   dlg.className = "sheet";
   const draw = () => {
-    dlg.innerHTML = `${sheetHead(esc(d.focus), ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i], `<button class="pill-btn sm ghost" data-edit>${editing ? "Done" : "Edit"}</button>`)}
+    dlg.innerHTML = `${sheetHead(esc(focusDraft), ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i], `<button class="pill-btn sm ghost" data-edit>${editing ? "Done" : "Edit"}</button>`)}
       ${editing ? `
+        <div class="fields"><label>Day name<input data-focus value="${esc(focusDraft)}" placeholder="Push, Pull, Legs, Rest…"></label></div>
         <p class="hint">Name, sets, reps, and a note for each exercise. Clear a name to remove it.</p>
         <div class="ex-edit-list">${[...ex, { name: "", sets: "2", reps: "6–10", note: "" }].map((e, k) => `
           <div class="ex-edit" data-k="${k}">
@@ -458,10 +471,11 @@ function daySheet(i) {
     e.stopPropagation();
     if ("x" in b.dataset) dlg.close();
     else if ("start" in b.dataset) { dlg.close(); workoutSheet(templateFromDay(i)); }
-    else if ("edit" in b.dataset) { if (editing) ex = collect(); editing = !editing; draw(); }
+    else if ("edit" in b.dataset) { if (editing) { ex = collect(); focusDraft = dlg.querySelector("[data-focus]")?.value.trim() || focusDraft; } editing = !editing; draw(); }
     else if ("save" in b.dataset) {
       ex = collect();
-      const split = store.settings.split.map((day, k) => ({ ...day, exercises: k === i ? ex : exercisesFor(store.settings, k) }));
+      focusDraft = dlg.querySelector("[data-focus]")?.value.trim() || (ex.length ? "Workout" : "Rest");
+      const split = store.settings.split.map((day, k) => ({ ...day, focus: k === i ? focusDraft : day.focus, exercises: k === i ? ex : exercisesFor(store.settings, k) }));
       await store.saveSettings({ split });
       editing = false; draw();
     }
@@ -475,13 +489,14 @@ function viewSupps(s) {
   const t = today(), d = store.day(t), done = s.supps.filter((x) => d.supps?.[x.id]).length;
   const groups = [...new Set(s.supps.map((x) => x.when))];
   return `
-    ${pageHead("Supplements", `<span class="pill-btn sm ghost static">${done}/${s.supps.length} taken</span>`)}
+    ${pageHead("Supplements", `<div class="row gap">${s.supps.length ? `<span class="pill-btn sm ghost static">${done}/${s.supps.length}</span>` : ""}<button class="pill-btn sm" data-act="edit-supps">${s.supps.length ? "Edit" : "+ Add"}</button></div>`)}
+    ${s.supps.length ? "" : `<section class="card glass span2"><p class="muted">No supplements yet. Tap <b>+ Add</b> to build your daily checklist, grouped however you like: Morning, Meal 1, Pre-workout, and so on.</p></section>`}
     ${groups.map((g) => { const items = s.supps.filter((x) => x.when === g), n = items.filter((x) => d.supps?.[x.id]).length;
       return `<section class="card glass list">${cardHead(esc(g), `<span class="muted">${n}/${items.length}</span>`)}
       ${s.supps.filter((x) => x.when === g).map((x) => `<button class="li check ${d.supps?.[x.id] ? "on" : ""}" data-supp="${x.id}">
         <span class="box"></span><div><b>${esc(x.name)}</b><p class="muted">${esc(x.dose)}${x.note ? ` · ${esc(x.note)}` : ""}</p></div></button>`).join("")}
     </section>`; }).join("")}
-    <p class="hint center">Resets every day at midnight.</p>`;
+    ${s.supps.length ? `<p class="hint center">Resets every day at midnight.</p>` : ""}`;
 }
 
 
@@ -654,6 +669,182 @@ function workoutView(id) {
   dlg.showModal();
 }
 
+
+/* ---------- friends: live sharing ---------- */
+const BIG_LIFTS = [["Bench press", ["bench press", "barbell bench press", "bench"]], ["Squat", ["squat", "back squat", "barbell squat"]],
+  ["Deadlift", ["deadlift", "conventional deadlift"]], ["Power clean", ["power clean", "clean"]]];
+let lbLift = localStorage.getItem("rjfit-lb") || "Bench press";
+let lbMetric = localStorage.getItem("rjfit-lbm") || "w";
+const ago = (ms) => { if (!ms) return ""; const m = Math.round((Date.now() - ms) / 60e3);
+  return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+const ratio = (w, bw) => (w && bw ? (w / bw).toFixed(2) : null);
+const initials = (n) => (String(n || "?").replace(/\(.*\)/, "").trim().split(/\s+/).map((x) => x[0]).slice(0, 2).join("") || "?").toUpperCase();
+const avatar = (f) => `<span class="av">${f.photo ? `<img src="${esc(f.photo)}" alt="" referrerpolicy="no-referrer">` : esc(initials(f.name))}</span>`;
+const dayLabel = (k) => (k === today() ? "Today" : k === dayKey(new Date(Date.now() - 864e5)) ? "Yesterday" : fmtDate(k));
+
+// Best set per exercise, from logged workouts plus the PR list.
+function exerciseBests() {
+  const best = new Map();
+  const consider = (name, w, r, date) => {
+    if (!name || !(w > 0) || !(r > 0)) return;
+    const k = norm(name), e = e1rm(w, r), cur = best.get(k);
+    if (!cur || w > cur.w || (w === cur.w && r > cur.r)) best.set(k, { name, w, r, e1rm: Math.max(e, cur?.e1rm || 0), date });
+    else if (e > cur.e1rm) cur.e1rm = e;
+  };
+  for (const wk of store.list("workouts")) for (const ex of wk.exercises || []) {
+    if ((ex.unit || "lbs") !== "lbs") continue;
+    for (const x of ex.sets || []) if (x.t !== "W") consider(ex.name, x.w, x.r, wk.date);
+  }
+  const liftName = (id) => store.settings.lifts.find((l) => l.id === id)?.name || id;
+  for (const p of store.list("prs")) consider(liftName(p.lift), p.weight, p.reps, p.date);
+  return [...best.values()].sort((a, b) => b.e1rm - a.e1rm).slice(0, 30);
+}
+function buildShare() {
+  const s = store.settings, w = weights(), showBw = s.sharing?.showBw !== false;
+  const tr = trendSeries(w), bw = showBw && tr.length ? Math.round(tr[tr.length - 1].trend * 10) / 10 : null;
+  const ws = [...store.list("workouts")].sort(byDate), last = ws[ws.length - 1];
+  const weekAgo = dayKey(new Date(Date.now() - 6 * 864e5));
+  return {
+    name: s.profile?.name || store.user?.displayName || "Friend", photo: store.user?.photoURL || null, showBw, bw,
+    prs: exerciseBests(),
+    latest: last ? { date: last.date, focus: last.focus || "Workout", minutes: last.minutes || null,
+      exercises: (last.exercises || []).map((e) => ({ name: e.name, unit: e.unit || "lbs", sets: (e.sets || []).map((x) => ({ t: x.t, w: x.w ?? null, r: x.r ?? null, mi: x.mi ?? null, time: x.time ?? null })) })) } : null,
+    weekCount: ws.filter((x) => x.date >= weekAgo).length
+  };
+}
+let shareTimer = null, lastShared = "";
+function queueShare() {
+  if (store?.mode !== "firebase" || !store.user || !store.settings) return;
+  clearTimeout(shareTimer);
+  shareTimer = setTimeout(() => {
+    const p = buildShare(), json = JSON.stringify(p);
+    if (json === lastShared) return;
+    lastShared = json; store.publishShare(p);
+  }, 2500);
+}
+function bigLift(prs, label) {
+  const names = BIG_LIFTS.find(([l]) => l === label)?.[1] || [norm(label)];
+  return (prs || []).filter((p) => names.includes(norm(p.name))).sort((a, b) => b.w - a.w)[0] || null;
+}
+function workoutSummary(l) {
+  if (!l) return `<p class="hint">No workouts shared yet.</p>`;
+  const top = (l.exercises || []).slice(0, 3).map((e) => {
+    const ns = (e.sets || []).filter((x) => x.t !== "W" && x.w > 0);
+    const b = ns.sort((a, c) => c.w - a.w)[0];
+    return `<li><span>${esc(e.name)}</span><b>${b ? `${b.w} × ${b.r ?? "–"}` : `${(e.sets || []).length} sets`}</b></li>`;
+  }).join("");
+  return `<p class="hint"><b class="txt">${dayLabel(l.date)}</b> · ${esc(l.focus)}${l.minutes ? ` · ${l.minutes} min` : ""}</p>${top ? `<ul class="fw-list">${top}</ul>` : ""}`;
+}
+function viewFriends() {
+  const so = store.social || { friends: [], requests: [] }, me = store.user?.uid;
+  const mine = buildShare();
+  const incoming = so.requests.filter((r) => r.status === "pending" && r.to === me);
+  const outgoing = so.requests.filter((r) => r.status === "pending" && r.from === me);
+  const rows = [{ ...mine, uid: "me", name: "You", you: true }, ...so.friends].map((f) => {
+    const b = bigLift(f.prs, lbLift);
+    return { f, b, val: b ? (lbMetric === "x" ? (f.bw ? b.w / f.bw : null) : b.w) : null };
+  }).filter((r) => r.val != null).sort((a, b) => b.val - a.val);
+  return `
+    ${pageHead("Friends", `<button class="pill-btn sm" data-act="add-friend">+ Add</button>`)}
+    ${so.error === "rules" ? `<section class="card glass span2"><p class="error">Sharing needs one more Firestore rule before it works. Ask RJ, or paste the rules from the setup notes.</p></section>` : so.error ? `<p class="error">${esc(so.error)}</p>` : ""}
+    <section class="card glass code-card">
+      ${cardHead("Your friend code")}
+      <p class="code-big">${esc(so.code || "······")}</p>
+      <div class="row gap"><button class="pill-btn sm" data-act="share-code" ${so.code ? "" : "disabled"}>Share</button><button class="pill-btn sm ghost" data-act="copy-code" ${so.code ? "" : "disabled"}>Copy</button></div>
+      <p class="hint">${so.shareCount ? `Sharing live with ${so.shareCount} friend${so.shareCount === 1 ? "" : "s"}.` : "Nothing is shared until you and a friend both accept."} They see your latest workout and best lifts${mine.showBw ? ", plus your bodyweight for ratios" : ""}. Your log, weigh-ins, and supplements stay private.</p>
+    </section>
+    ${incoming.length || outgoing.length ? `<section class="card glass list">${cardHead("Requests")}
+      ${incoming.map((r) => `<div class="li"><div><b>${esc(r.fromName || "Someone")}</b><p class="muted">wants to share progress</p></div>
+        <div class="row gap"><button class="pill-btn sm" data-fx="accept:${r.id}">Accept</button><button class="pill-btn sm ghost" data-fx="decline:${r.id}">Decline</button></div></div>`).join("")}
+      ${outgoing.map((r) => `<div class="li"><div><b>${esc(r.toName || "Friend")}</b><p class="muted">Waiting for them to accept</p></div>
+        <button class="pill-btn sm ghost" data-fx="decline:${r.id}">Cancel</button></div>`).join("")}
+    </section>` : ""}
+    <section class="card glass span2">
+      ${cardHead("Leaderboard", `<div class="seg mini">${[["w", "lb"], ["x", "× BW"]].map(([k, l]) => `<button class="${lbMetric === k ? "on" : ""}" data-fx="metric:${k}">${l}</button>`).join("")}</div>`)}
+      <div class="chips">${BIG_LIFTS.map(([l]) => `<button class="chip ${l === lbLift ? "on" : ""}" data-fx="lift:${l}">${l}</button>`).join("")}</div>
+      ${rows.length ? `<ol class="lb">${rows.map((r, i) => `<li class="${r.f.you ? "you" : ""}" ${r.f.you ? "" : `data-fx="friend:${r.f.uid}"`}>
+        <span class="rank">${i + 1}</span>${avatar(r.f)}<span class="lb-name">${esc(r.f.name)}<small>${r.b.w} × ${r.b.r}${r.f.bw ? ` · ${ratio(r.b.w, r.f.bw)}× BW` : ""}</small></span>
+        <b>${lbMetric === "x" ? `${r.val.toFixed(2)}×` : `${r.b.w}<small> lb</small>`}</b></li>`).join("")}</ol>`
+        : `<p class="hint">${lbMetric === "x" ? "Ratios need a shared bodyweight. " : ""}No one has logged a ${lbLift.toLowerCase()} yet.</p>`}
+    </section>
+    ${so.friends.length ? so.friends.map((f) => `<button class="card glass friend" data-fx="friend:${f.uid}">
+      <div class="row between"><div class="row gap">${avatar(f)}<div><b>${esc(f.name)}</b><p class="muted">${f.bw ? `${n1(f.bw)} lb · ` : ""}${f.weekCount ?? 0} workout${f.weekCount === 1 ? "" : "s"} this week</p></div></div>
+      <span class="hint">${ago(f.updatedAt)}</span></div>
+      ${workoutSummary(f.latest)}
+      ${f.prs?.length ? `<div class="pr-chips">${BIG_LIFTS.map(([l]) => bigLift(f.prs, l)).filter(Boolean).slice(0, 3).map((p) => `<span class="pr-chip"><small>${esc(p.name)}</small><b>${p.w}</b>${f.bw ? `<small>${ratio(p.w, f.bw)}×</small>` : ""}</span>`).join("")}</div>` : ""}
+    </button>`).join("")
+    : `<section class="card glass span2"><p class="muted">No friends yet. Send someone your code. Once they sign in at <b>rjllanes.com/fit</b> and add it, you'll both see each other's progress here, live.</p></section>`}`;
+}
+function friendSheet(uid) {
+  const f = store.social.friends.find((x) => x.uid === uid); if (!f) return;
+  const l = f.latest, prs = [...(f.prs || [])].sort((a, b) => b.e1rm - a.e1rm);
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet wide";
+  const stat = (label, value) => `<div class="wv-stat"><p class="label">${label}</p><p class="mid">${value}</p></div>`;
+  dlg.innerHTML = `${sheetHead(esc(f.name), `Updated ${ago(f.updatedAt) || "—"}`)}
+    <div class="wv-stats">${stat("Bodyweight", f.bw ? `${n1(f.bw)}<small> lb</small>` : "Hidden")}${stat("This week", `${f.weekCount ?? 0}<small> workouts</small>`)}${BIG_LIFTS.map(([lb]) => bigLift(f.prs, lb)).filter(Boolean).slice(0, 2).map((p) => stat(esc(p.name), `${p.w}${f.bw ? `<small> · ${ratio(p.w, f.bw)}×</small>` : ""}`)).join("")}</div>
+    <p class="label field-head">${l ? `${dayLabel(l.date)} · ${esc(l.focus)}${l.minutes ? ` · ${l.minutes} min` : ""}` : "Latest workout"}</p>
+    ${l?.exercises?.length ? l.exercises.map((e) => { const unit = e.unit || "lbs", cardio = unit === "cardio", labels = setLabels(e.sets || []);
+      return `<div class="wv-ex"><b>${esc(e.name)}</b>
+        <div class="wv-grid ${cardio ? "cardio" : ""}"><span class="wx-h">Set</span><span class="wx-h">${cardio ? "Mi" : unit}</span><span class="wx-h">${cardio ? "Time" : "Reps"}</span><span class="wx-h">${unit === "lbs" ? "1RM" : ""}</span>
+        ${(e.sets || []).map((x, j) => `<span class="set-t t-${x.t} static">${labels[j]}</span>${cardio ? `<span>${x.mi ?? "–"}</span><span>${esc(x.time || "–")}</span><span></span>`
+          : `<span>${x.w == null ? (unit === "+lbs" ? "BW" : "–") : (unit === "+lbs" && x.w > 0 ? "+" : "") + x.w}</span><span>${x.r ?? "–"}</span><span class="rm">${unit === "lbs" ? (e1rm(x.w, x.r) ?? "") : ""}</span>`}`).join("")}
+        </div></div>`; }).join("") : `<p class="hint">No workout shared yet.</p>`}
+    <p class="label field-head">Personal records</p>
+    ${prs.length ? `<div class="pr-table"><span class="wx-h">Exercise</span><span class="wx-h">Best</span><span class="wx-h">e1RM</span><span class="wx-h">× BW</span>
+      ${prs.map((p) => `<span>${esc(p.name)}</span><span>${p.w} × ${p.r}</span><span class="rm">${p.e1rm ?? ""}</span><span>${f.bw ? ratio(p.w, f.bw) : "–"}</span>`).join("")}</div>` : `<p class="hint">No PRs shared yet.</p>`}
+    <button class="link danger" data-rm>Remove friend</button>`;
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.stopPropagation();
+    if ("x" in b.dataset) dlg.close();
+    else if ("rm" in b.dataset && confirm(`Stop sharing with ${f.name}? You'll both disappear from each other's lists.`)) { await store.removeFriend(uid); dlg.close(); }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+async function friendAction(v) {
+  const i = v.indexOf(":"), k = v.slice(0, i), arg = v.slice(i + 1);
+  try {
+    if (k === "accept") await store.acceptRequest(arg);
+    else if (k === "decline") await store.declineRequest(arg);
+    else if (k === "friend") friendSheet(arg);
+    else if (k === "lift") { lbLift = arg; localStorage.setItem("rjfit-lb", arg); render(); }
+    else if (k === "metric") { lbMetric = arg; localStorage.setItem("rjfit-lbm", arg); render(); }
+  } catch (e) { alert(e.message || e); }
+}
+function suppsSheet() {
+  let rows = structuredClone(store.settings.supps || []);
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet wide";
+  const collect = () => [...dlg.querySelectorAll(".sup-edit")].map((r) => { const v = (k) => r.querySelector(`[name=${k}]`).value.trim();
+    return { id: r.dataset.id, name: v("name"), when: v("when") || "Daily", dose: v("dose"), note: v("note") }; });
+  const draw = () => {
+    dlg.innerHTML = `${sheetHead("Supplements", "Your daily checklist")}
+      <p class="hint">Group is how they're sorted (Morning, Meal 1, Pre-workout…). Clear a name to remove one.</p>
+      <div class="sup-list">${rows.map((x) => `<div class="sup-edit glass" data-id="${esc(x.id)}">
+        <div class="fields"><label class="half">Name<input name="name" value="${esc(x.name)}" placeholder="Creatine"></label><label class="half">Group<input name="when" value="${esc(x.when)}" placeholder="Morning" list="sup-groups"></label>
+        <label class="half">Dose<input name="dose" value="${esc(x.dose)}" placeholder="5 g"></label><label class="half">Note<input name="note" value="${esc(x.note || "")}" placeholder="Optional"></label></div>
+        <button type="button" class="link danger" data-rmsup>Remove</button></div>`).join("")}</div>
+      <datalist id="sup-groups">${[...new Set(rows.map((x) => x.when).filter(Boolean))].map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
+      <button type="button" class="pill-btn ghost full" data-addsup>+ Add supplement</button>
+      <button type="button" class="pill-btn full" data-savesup>Save</button>`;
+  };
+  draw();
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.stopPropagation();
+    if ("x" in b.dataset) dlg.close();
+    else if ("addsup" in b.dataset) { rows = collect(); rows.push({ id: "s" + Date.now().toString(36), name: "", when: rows.at(-1)?.when || "Morning", dose: "", note: "" }); draw(); dlg.querySelector(".sup-edit:last-child input")?.focus(); }
+    else if ("rmsup" in b.dataset) { rows = collect().filter((r) => r.id !== b.closest(".sup-edit").dataset.id); draw(); }
+    else if ("savesup" in b.dataset) { await store.saveSettings({ supps: collect().filter((r) => r.name) }); dlg.close(); }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 /* ---------- modal forms ---------- */
 function modal(title, fields, onSave, extra = "") {
   const dlg = document.createElement("dialog");
@@ -674,7 +865,7 @@ function modal(title, fields, onSave, extra = "") {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
     for (const f of fields) if (f.type === "number" && f.name) fd[f.name] = fd[f.name] === "" ? null : Number(fd[f.name]);
-    await onSave(fd, dlg);
+    try { await onSave(fd, dlg); } catch { return; }
     dlg.close();
   });
   setTimeout(() => dlg.querySelector("input")?.focus(), 50);
@@ -722,13 +913,16 @@ const actions = {
     const s = store.settings, p = s.profile, m = s.macros;
     const liftFields = s.lifts.flatMap((l) => [
       { name: `y_${l.id}`, label: `${l.name} · Dec 31`, type: "number", value: l.goalYear, half: true },
-      { name: `e_${l.id}`, label: `${l.name} · School year`, type: "number", value: l.goalEosy, half: true }
+      { name: `e_${l.id}`, label: `${l.name} · ${store.isOwner ? "School year" : "Long-term"}`, type: "number", value: l.goalEosy, half: true }
     ]);
     modal("Settings", [
+      { type: "heading", label: "Friends" },
+      { name: "name", label: "Name friends see", value: p.name ?? "", half: true },
+      { name: "showBw", label: "Share bodyweight", type: "select", value: s.sharing?.showBw === false ? "no" : "yes", options: [["yes", "Yes, with ratios"], ["no", "No"]], half: true },
       { type: "heading", label: "Body" },
       { name: "goalLabel", label: "Goal", value: p.goalLabel, half: true },
       { name: "goal", label: "Goal weight (lb)", type: "number", value: p.goal, half: true },
-      { name: "preCut", label: "Pre-cut (lb)", type: "number", value: p.preCut, half: true },
+      { name: "preCut", label: store.isOwner ? "Pre-cut (lb)" : "Starting weight (lb)", type: "number", value: p.preCut, half: true },
       { name: "start", label: "Start (lb)", type: "number", value: p.start, half: true },
       ...(SHOW_FOOD ? [
         { type: "heading", label: "Daily targets" },
@@ -738,9 +932,10 @@ const actions = {
         { name: "f", label: "Fat (g)", type: "number", value: m.f, half: true }] : []),
       { type: "heading", label: "Strength goals" },
       ...liftFields,
-      { name: "eosyDate", label: "End of school year", type: "date", value: s.eosyDate }
+      { name: "eosyDate", label: store.isOwner ? "End of school year" : "Goal date", type: "date", value: s.eosyDate ?? "" }
     ], (d) => store.saveSettings({
-      profile: { ...p, goalLabel: d.goalLabel, preCut: d.preCut, start: d.start, goal: d.goal },
+      profile: { ...p, name: (d.name || "").trim(), goalLabel: d.goalLabel, preCut: d.preCut, start: d.start, goal: d.goal },
+      sharing: { ...(s.sharing || {}), showBw: d.showBw !== "no" },
       macros: SHOW_FOOD ? { cal: d.cal, p: d.p, c: d.c, f: d.f } : m,
       lifts: s.lifts.map((l) => ({ ...l, goalYear: d[`y_${l.id}`], goalEosy: d[`e_${l.id}`] ?? l.goalEosy })),
       eosyDate: d.eosyDate
@@ -748,6 +943,27 @@ const actions = {
       <button type="button" class="pill-btn ghost full" data-act="appearance">🎨 Appearance</button>
       <div class="row gap"><button type="button" class="pill-btn ghost" data-act="export">Export data</button>
       <button type="button" class="pill-btn ghost danger" data-act="signout">${DEMO ? "Reset demo" : "Sign out"}</button></div>`);
+  },
+
+  "edit-supps": () => suppsSheet(),
+
+  "add-friend": () => modal("Add a friend", [
+    { name: "code", label: "Their friend code", required: true, placeholder: "ABC234" }
+  ], async (d, dlg) => {
+    try { await store.sendRequest(d.code); }
+    catch (e) { const p = dlg.querySelector(".error") || dlg.querySelector(".fields").insertAdjacentElement("afterend", Object.assign(document.createElement("p"), { className: "error" })); p.textContent = e.message || e; throw e; }
+  }, `<p class="hint">Ask them for the code on their Friends tab. Once they accept, you'll see each other's progress.</p>`),
+
+  "share-code": async () => {
+    const code = store.social?.code; if (!code) return;
+    const text = `Add me on Gym Tracker: open rjllanes.com/fit, sign in with Google, go to Friends, and enter ${code}`;
+    if (navigator.share) { try { await navigator.share({ title: "Gym Tracker", text, url: "https://rjllanes.com/fit/" }); } catch {} }
+    else actions["copy-code"]();
+  },
+  "copy-code": async () => {
+    const code = store.social?.code; if (!code) return;
+    try { await navigator.clipboard.writeText(code); } catch {}
+    const b = document.querySelector('[data-act="copy-code"]'); if (b) { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); }
   },
 
   appearance: () => { document.querySelector("dialog[open]")?.close(); appearanceSheet(); },
@@ -838,7 +1054,7 @@ document.addEventListener("pointercancel", endDrag);
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day],[data-wview]");
+  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day],[data-wview],[data-fx]");
   if (!el) return;
   if (suppressClick && el.closest(".tabbar")) return;
   if (el.dataset.tab) { tab = el.dataset.tab; localStorage.setItem("rjfit-tab", tab); render(); scrollTo(0, 0); }
@@ -846,6 +1062,7 @@ document.addEventListener("click", async (e) => {
   else if (el.dataset.seg) { logSeg = el.dataset.seg; render(); }
   else if (el.dataset.day) daySheet(Number(el.dataset.day));
   else if (el.dataset.wview) workoutView(el.dataset.wview);
+  else if (el.dataset.fx) friendAction(el.dataset.fx);
   else if (el.dataset.range) { range = el.dataset.range; localStorage.setItem("rjfit-range", range); render(); }
   else if (el.dataset.del) { const [c, id] = el.dataset.del.split(":"); if (confirm("Delete this entry?")) store.remove(c, id); }
   else if (el.dataset.food) {
@@ -861,7 +1078,7 @@ document.addEventListener("click", async (e) => {
 function viewLogin() {
   app.innerHTML = `<main class="login">
     <img src="icons/icon-192.png" alt="" width="88" height="88">
-    <h1>Gym Tracker</h1><p class="muted">Private. Sign in to continue.</p>
+    <h1>Gym Tracker</h1><p class="muted">Sign in with Google to start. Your data is private to you.</p>
     ${authError ? `<p class="error">${esc(authError)}</p>` : ""}
     ${rulesHelp ? `<pre class="code">match /users/{uid}/{doc=**} {
   allow read, write: if request.auth != null
@@ -883,7 +1100,8 @@ match /users/{uid} {
     if (!user) return viewLogin();
     render();
   });
-  store.onChange(() => { if (store.user && store.settings) render(); });
+  store.onChange(() => { if (store.user && store.settings) { render(); queueShare(); } });
+  queueShare();
 })();
 
 let wasWide = matchMedia("(min-width: 900px)").matches;

@@ -137,3 +137,22 @@ export function applyImport(imp, settings, workouts) {
   }
   return { split, adds, updates };
 }
+
+// A friend's first sign-in: nothing of RJ's, just an empty, editable setup.
+export const BLANK_SETTINGS = {
+  profile: { preCut: null, start: null, startDate: null, goal: null, goalLabel: "", name: "" },
+  macros: { cal: 2000, p: 150, c: 200, f: 70 },
+  theme: { ...DEFAULT_SETTINGS.theme },
+  eosyDate: null,
+  lifts: [
+    { id: "bench", name: "Bench press", goalYear: null, goalEosy: null },
+    { id: "squat", name: "Squat", goalYear: null, goalEosy: null },
+    { id: "deadlift", name: "Deadlift", goalYear: null, goalEosy: null }
+  ],
+  split: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((label) => ({ label, focus: "Rest", note: "", exercises: [] })),
+  rules: [],
+  food: [],
+  supps: [],
+  imports: IMPORTS.map((i) => i.key), // never apply RJ's imports to anyone else
+  sharing: { showBw: true }
+};

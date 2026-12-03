@@ -335,3 +335,45 @@ dialog .wx-grid input { min-height: 40px; padding: 8px 10px; font-size: 16px; bo
 .wv-ex:last-of-type { border-bottom: 0; }
 .wv-grid > span:not(.wx-h):not(.set-t) { font-weight: 600; }
 @media (min-width: 900px) { dialog.sheet.wide { max-width: 640px; } }
+
+/* ---------- friends ---------- */
+.welcome .steps { margin: 4px 0 2px 18px; display: grid; gap: 6px; font-size: 14px; }
+.welcome .steps b { color: var(--text); }
+.code-big { font-size: 34px; font-weight: 800; letter-spacing: .18em; font-variant-numeric: tabular-nums; margin: 2px 0 10px; color: var(--accent); }
+.code-card .hint { margin-top: 10px; }
+.seg.mini { grid-template-columns: repeat(2, auto); padding: 3px; background: rgba(255,255,255,.06); }
+.seg.mini button { padding: 4px 10px; font-size: 12.5px; }
+.chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 2px 0 8px; }
+.chips::-webkit-scrollbar { display: none; }
+.chips .chip { color: var(--muted); padding: 6px 12px; }
+.chips .chip.on { background: var(--accent); color: var(--accent-ink); }
+.lb { list-style: none; display: grid; }
+.lb li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.lb li:last-child { border-bottom: 0; }
+.lb li.you { cursor: default; }
+.lb li.you .lb-name { color: var(--accent); }
+.lb .rank { width: 18px; text-align: center; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lb li:first-child .rank { color: var(--accent); }
+.lb-name { flex: 1; min-width: 0; font-weight: 700; display: grid; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-name small { color: var(--muted); font-weight: 500; font-size: 12px; }
+.lb b { font-variant-numeric: tabular-nums; font-size: 17px; }
+.lb b small { color: var(--muted); font-size: 12px; }
+.av { width: 34px; height: 34px; border-radius: 99px; flex: none; display: grid; place-items: center; overflow: hidden; font-size: 13px; font-weight: 800;
+  background: color-mix(in srgb, var(--accent) 22%, rgba(255,255,255,.06)); color: var(--text); }
+.av img { width: 100%; height: 100%; object-fit: cover; }
+.card.friend { display: grid; gap: 8px; text-align: left; width: 100%; color: inherit; }
+.card.friend .row.gap { align-items: center; }
+.fw-list { list-style: none; display: grid; gap: 4px; font-size: 14px; }
+.fw-list li { display: flex; justify-content: space-between; gap: 10px; }
+.fw-list li span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fw-list b { font-variant-numeric: tabular-nums; }
+.pr-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.pr-chip { display: inline-flex; align-items: baseline; gap: 5px; background: rgba(255,255,255,.07); border-radius: 12px; padding: 6px 10px; font-variant-numeric: tabular-nums; }
+.pr-chip small { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.pr-table { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px 14px; font-size: 14px; font-variant-numeric: tabular-nums; align-items: center; }
+.pr-table > span:nth-child(4n+1) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sup-list { display: grid; gap: 10px; margin: 6px 0 12px; }
+.sup-edit { border-radius: 18px; padding: 12px; display: grid; gap: 2px; }
+.sup-edit .link { justify-self: start; padding: 4px 0 0; font-size: 13px; }
+.li > div.row.gap:not(.stepper) { flex: none; display: flex; }
+.pr-table { margin-top: 4px; }
