@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly and works offline. Bump VERSION after each deploy.
-const VERSION = "rjfit-v15";
+const VERSION = "rjfit-v16";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "store.js", "seed.js", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

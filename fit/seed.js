@@ -156,3 +156,11 @@ export const BLANK_SETTINGS = {
   imports: IMPORTS.map((i) => i.key), // never apply RJ's imports to anyone else
   sharing: { showBw: true }
 };
+
+// One-time owner import: account fees charged by Funding Perpetuals (from card screenshots, Dec 2026).
+export const PAY_IMPORTS = [{ key: "pay-costs-dec2026-v1", entries: [
+  { kind: "cost", amount: 180, date: "2026-11-30", firm: "Funding Perpetuals", account: "", note: "Card charge 8:22 PM", hasImg: false, created: 1 },
+  { kind: "cost", amount: 186, date: "2026-12-01", firm: "Funding Perpetuals", account: "", note: "Card charge 12:18 AM", hasImg: false, created: 2 },
+  { kind: "cost", amount: 178, date: "2026-12-03", firm: "Funding Perpetuals", account: "", note: "Card charge 4:17 AM", hasImg: false, created: 3 },
+  { kind: "cost", amount: 380, date: "2026-12-03", firm: "Funding Perpetuals", account: "", note: "Card charge 4:23 AM", hasImg: false, created: 4 }
+] }];

@@ -8,10 +8,10 @@
 //   gt_requests/{to}_{from} a friend request. Accepting it adds each person to the other's viewers;
 //                           deleting it (decline / remove) takes both people off each other's lists.
 import { firebaseConfig, OWNER_HASH } from "./firebase-config.js";
-import { DEFAULT_SETTINGS, BLANK_SETTINGS, SEED, IMPORTS, applyImport } from "./seed.js";
+import { DEFAULT_SETTINGS, BLANK_SETTINGS, SEED, IMPORTS, PAY_IMPORTS, applyImport } from "./seed.js";
 
 export const DEMO = firebaseConfig.apiKey.startsWith("YOUR_");
-const COLS = ["weighins", "prs", "workouts"];
+const COLS = ["weighins", "prs", "workouts", "payouts"];
 const SDK = "https://www.gstatic.com/firebasejs/10.14.1";
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O or 1/I, so codes are easy to read out
 const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
@@ -25,9 +25,10 @@ function localStore() {
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
   if (!db) {
     db = { settings: structuredClone(blank ? BLANK_SETTINGS : DEFAULT_SETTINGS), days: {} };
-    for (const c of COLS) db[c] = blank ? [] : SEED[c].map((d) => ({ id: uid(), ...d }));
+    for (const c of COLS) db[c] = blank ? [] : (SEED[c] || []).map((d) => ({ id: uid(), ...d }));
     persist();
   }
+  for (const c of COLS) db[c] ||= [];
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} }
   for (const imp of IMPORTS) {
     const done = db.settings.imports || [];
@@ -36,6 +37,13 @@ function localStore() {
     db.settings = { ...db.settings, split, imports: [...done, imp.key] };
     for (const u of updates) db.workouts = db.workouts.map((w) => (w.id === u.id ? { ...u.data, id: u.id } : w));
     for (const a of adds) db.workouts.push({ id: uid(), ...a });
+    persist();
+  }
+  if (!blank) for (const imp of PAY_IMPORTS) {
+    const done = db.settings.imports || [];
+    if (done.includes(imp.key)) continue;
+    for (const e of imp.entries) db.payouts.push({ id: uid(), ...e });
+    db.settings = { ...db.settings, imports: [...done, imp.key] };
     persist();
   }
   function emit() { persist(); listeners.forEach((fn) => fn()); }
@@ -75,7 +83,11 @@ function localStore() {
     async saveSettings(patch) { db.settings = { ...db.settings, ...patch }; emit(); },
     async add(col, data) { db[col].push({ id: uid(), ...data }); emit(); },
     async remove(col, id) { db[col] = db[col].filter((d) => d.id !== id); emit(); },
-    async update(col, id, data) { db[col] = db[col].map((d) => (d.id === id ? { ...data, id } : d)); emit(); },
+    async update(col, id, data) { const { id: _, ...rest } = data; if (db[col].some((d) => d.id === id)) db[col] = db[col].map((d) => (d.id === id ? { ...rest, id } : d)); else db[col].push({ ...rest, id }); emit(); },
+    newId: () => uid(),
+    async putImage(id, dataUrl) { try { localStorage.setItem(`${KEY}-img-${id}`, dataUrl); } catch { throw new Error("This device's demo storage is full."); } },
+    async getImage(id) { return localStorage.getItem(`${KEY}-img-${id}`); },
+    async removeImage(id) { localStorage.removeItem(`${KEY}-img-${id}`); },
     async setDay(key, data) { db.days[key] = { ...(db.days[key] || {}), ...data }; emit(); },
     async reset() { localStorage.removeItem(KEY); location.reload(); },
     social,
@@ -111,7 +123,7 @@ async function firebaseStore(onAuth) {
   provider.setCustomParameters({ prompt: "select_account" });
 
   const listeners = new Set();
-  const data = { settings: null, weighins: [], prs: [], workouts: [], days: {} };
+  const data = { settings: null, weighins: [], prs: [], workouts: [], payouts: [], days: {} };
   const social = { me: null, code: null, friends: [], requests: [], shareCount: 0, error: "" };
   let unsubs = [], isOwner = false, lastViewers = null;
   const emit = () => listeners.forEach((fn) => fn());
@@ -134,7 +146,7 @@ async function firebaseStore(onAuth) {
         const first = (user.displayName || "").split(" ")[0];
         const b = F.writeBatch(fs);
         b.set(sref, { ...defaults(), profile: { ...defaults().profile, name: isOwner ? "RJ" : first } });
-        if (isOwner) for (const c of COLS) for (const d of SEED[c]) b.set(F.doc(F.collection(fs, `${base}/${c}`)), d);
+        if (isOwner) for (const c of COLS) for (const d of SEED[c] || []) b.set(F.doc(F.collection(fs, `${base}/${c}`)), d);
         await b.commit();
       }
       const current = { ...defaults(), ...((await F.getDoc(sref)).data() || {}) };
@@ -147,6 +159,15 @@ async function firebaseStore(onAuth) {
         b.set(sref, { split, imports: [...done, imp.key] }, { merge: true });
         for (const u of updates) { const { id, ...rest } = u.data; b.set(F.doc(fs, `${base}/workouts/${u.id}`), rest); }
         for (const a of adds) b.set(F.doc(F.collection(fs, `${base}/workouts`)), a);
+        await b.commit();
+        current.imports = [...done, imp.key];
+      }
+      if (isOwner) for (const imp of PAY_IMPORTS) {
+        const done = current.imports || [];
+        if (done.includes(imp.key)) continue;
+        const b = F.writeBatch(fs);
+        b.set(sref, { imports: [...done, imp.key] }, { merge: true });
+        for (const e of imp.entries) b.set(F.doc(F.collection(fs, `${base}/payouts`)), e);
         await b.commit();
         current.imports = [...done, imp.key];
       }
@@ -236,6 +257,11 @@ async function firebaseStore(onAuth) {
     remove: (col, id) => F.deleteDoc(F.doc(fs, `${store.base}/${col}/${id}`)),
     update: (col, id, d) => { const { id: _, ...rest } = d; return F.setDoc(F.doc(fs, `${store.base}/${col}/${id}`), rest); },
     setDay: (key, d) => F.setDoc(F.doc(fs, `${store.base}/days/${key}`), d, { merge: true }),
+    // Payout screenshots live in their own docs so the list stays light; they load when you open one.
+    newId: () => F.doc(F.collection(fs, `${store.base}/payouts`)).id,
+    putImage: (id, dataUrl) => F.setDoc(F.doc(fs, `${store.base}/payimgs/${id}`), { data: dataUrl }),
+    async getImage(id) { const d = await F.getDoc(F.doc(fs, `${store.base}/payimgs/${id}`)); return d.exists() ? d.data().data : null; },
+    removeImage: (id) => F.deleteDoc(F.doc(fs, `${store.base}/payimgs/${id}`)),
     social,
     async publishShare(payload) {
       const me = auth.currentUser?.uid; if (!me) return;

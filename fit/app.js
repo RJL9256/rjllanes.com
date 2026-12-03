@@ -9,8 +9,9 @@ let tab = localStorage.getItem("rjfit-tab") || "home";
 let logSeg = "weighins";
 let authError = "";
 let rulesHelp = false;
-const TABS = ["home", "log", ...(SHOW_FOOD ? ["food"] : []), "train", "friends", "supps"];
-if (!TABS.includes(tab)) tab = "home";
+// Payouts is only for the owner; friends never get the tab.
+const tabsFor = (owner) => ["home", "log", ...(SHOW_FOOD ? ["food"] : []), "train", "friends", ...(owner ? ["payouts"] : []), "supps"];
+let TABS = tabsFor(false);
 let lastTab = localStorage.getItem("rjfit-tab") || "home";
 
 /* ---------- helpers ---------- */
@@ -159,15 +160,18 @@ const TAB_ICONS = [["home", "Home", "M3 11l9-8 9 8v10a1 1 0 01-1 1h-5v-6h-6v6H4a
   ["food", "Food", "M7 3v8a3 3 0 006 0V3M10 3v18M17 3c-1.5 2-2 4-2 6s1 3 2 3v9"],
   ["train", "Train", "M6 8v8M3 10v4m15-6v8m3-6v4M6 12h12"],
   ["friends", "Friends", "M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c0-3.3 2.9-5.5 6.5-5.5s6.5 2.2 6.5 5.5M16 4.3a3.5 3.5 0 010 6.4M18 14.8c2.1.6 3.5 2.4 3.5 5.2"],
+  ["payouts", "Payouts", "M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3S7.5 5.8 7.5 7.5s2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"],
   ["supps", "Supps", "M9 4h6v4a6 6 0 01-6 0zM8 8l-2 12h12L16 8"]];
 
 function render() {
   if (!store?.settings) return;
   const s = store.settings;
   if (!document.querySelector('dialog[open]')) applyTheme(s.theme);
-  const views = { home: viewHome, log: viewLog, food: viewFood, train: viewTrain, friends: viewFriends, supps: viewSupps };
+  const views = { home: viewHome, log: viewLog, food: viewFood, train: viewTrain, friends: viewFriends, payouts: viewPayouts, supps: viewSupps };
   let nav = app.querySelector(".tabbar");
   if (!nav) {
+    TABS = tabsFor(!!store.isOwner);
+    if (!TABS.includes(tab)) tab = "home";
     // First paint (or after the sign-in screen): build the shell once. Later renders only swap the page.
     app.innerHTML = `<main class="view"></main><div class="bg"><i></i><i></i><i></i></div>
       <nav class="tabbar glass lens" style="--n:${TABS.length}"><span class="tab-ind" style="--i:${TABS.indexOf(tab)}"></span>
@@ -811,6 +815,7 @@ async function friendAction(v) {
     else if (k === "decline") await store.declineRequest(arg);
     else if (k === "friend") friendSheet(arg);
     else if (k === "lift") { lbLift = arg; localStorage.setItem("rjfit-lb", arg); render(); }
+    else if (k === "pay") { payPeriod = arg; localStorage.setItem("rjfit-payp", arg); render(); }
     else if (k === "metric") { lbMetric = arg; localStorage.setItem("rjfit-lbm", arg); render(); }
   } catch (e) { alert(e.message || e); }
 }
@@ -839,6 +844,169 @@ function suppsSheet() {
     else if ("addsup" in b.dataset) { rows = collect(); rows.push({ id: "s" + Date.now().toString(36), name: "", when: rows.at(-1)?.when || "Morning", dose: "", note: "" }); draw(); dlg.querySelector(".sup-edit:last-child input")?.focus(); }
     else if ("rmsup" in b.dataset) { rows = collect().filter((r) => r.id !== b.closest(".sup-edit").dataset.id); draw(); }
     else if ("savesup" in b.dataset) { await store.saveSettings({ supps: collect().filter((r) => r.name) }); dlg.close(); }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+
+/* ---------- payouts (owner only) ---------- */
+let payPeriod = localStorage.getItem("rjfit-payp") || "month";
+const PERIODS = { day: "Today", week: "This week", month: "This month", year: "This year" };
+const money = (x, signed = false) => { const v = Math.abs(x), s = v.toLocaleString("en-US", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  return `${signed ? (x > 0 ? "+" : x < 0 ? "−" : "") : x < 0 ? "−" : ""}$${s}`; };
+const netOf = (list) => list.reduce((t, x) => t + (x.kind === "cost" ? -1 : 1) * (Number(x.amount) || 0), 0);
+function periodStart(p, d = new Date()) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (p === "week") x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); // weeks start Monday
+  if (p === "month") x.setDate(1);
+  if (p === "year") { x.setMonth(0); x.setDate(1); }
+  return x;
+}
+function shiftPeriod(p, d, n) {
+  const x = new Date(d);
+  if (p === "day") x.setDate(x.getDate() + n); else if (p === "week") x.setDate(x.getDate() + 7 * n);
+  else if (p === "month") x.setMonth(x.getMonth() + n); else x.setFullYear(x.getFullYear() + n);
+  return x;
+}
+function inPeriod(list, p, offset = 0) {
+  const a = shiftPeriod(p, periodStart(p), offset), b = shiftPeriod(p, a, 1);
+  const ka = dayKey(a), kb = dayKey(b);
+  return list.filter((x) => x.date >= ka && x.date < kb);
+}
+function bucketLabel(p, d) {
+  return p === "day" ? d.toLocaleDateString("en-US", { weekday: "narrow" }) : p === "week" ? `${d.getMonth() + 1}/${d.getDate()}`
+    : p === "month" ? d.toLocaleDateString("en-US", { month: "narrow" }) : String(d.getFullYear()).slice(2);
+}
+function payBars(list, p) {
+  const n = { day: 7, week: 8, month: 12, year: 5 }[p];
+  const bars = Array.from({ length: n }, (_, i) => { const off = i - n + 1, start = shiftPeriod(p, periodStart(p), off);
+    return { label: bucketLabel(p, start), v: netOf(inPeriod(list, p, off)), cur: off === 0 }; });
+  const max = Math.max(1, ...bars.map((b) => Math.abs(b.v)));
+  return `<div class="pbars">${bars.map((b) => `<div class="pbar ${b.cur ? "cur" : ""}" title="${money(b.v, true)}">
+    <span class="pv">${b.v && b.cur ? money(Math.round(b.v)).replace(".00", "") : ""}</span>
+    <i class="${b.v < 0 ? "neg" : ""}" style="height:${Math.max(b.v ? 4 : 0, (Math.abs(b.v) / max) * 100)}%"></i><span class="pl">${b.label}</span></div>`).join("")}</div>`;
+}
+function viewPayouts() {
+  const list = [...(store.list("payouts") || [])].sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
+  const cur = inPeriod(list, payPeriod), prev = inPeriod(list, payPeriod, -1);
+  const net = netOf(cur), pnet = netOf(prev), paid = netOf(cur.filter((x) => x.kind !== "cost")), cost = -netOf(cur.filter((x) => x.kind === "cost"));
+  const allNet = netOf(list), allPaid = netOf(list.filter((x) => x.kind !== "cost")), allCost = allPaid - allNet;
+  const tile = (p) => { const v = netOf(inPeriod(list, p));
+    return `<button class="ptile ${p === payPeriod ? "on" : ""}" data-fx="pay:${p}"><p class="label">${PERIODS[p]}</p><p class="mid ${v < 0 ? "neg" : v > 0 ? "pos" : ""}">${money(v, true)}</p></button>`; };
+  const yr = inPeriod(list, "year"), firms = [...new Set(yr.map((x) => x.firm || "Other"))]
+    .map((f) => ({ f, v: netOf(yr.filter((x) => (x.firm || "Other") === f)), n: yr.filter((x) => (x.firm || "Other") === f && x.kind !== "cost").length }))
+    .sort((a, b) => b.v - a.v);
+  const months = [...new Set(list.map((x) => x.date.slice(0, 7)))];
+  return `
+    ${pageHead("Payouts", `<button class="pill-btn sm" data-act="add-payout">+ Add</button>`)}
+    <section class="card glass span2">
+      <div class="ptiles">${Object.keys(PERIODS).map(tile).join("")}</div>
+      <div class="row between pnet"><div><p class="label">Net · ${PERIODS[payPeriod].toLowerCase()}</p><p class="big ${net < 0 ? "neg" : ""}">${money(net)}</p></div>
+        ${prev.length || cur.length ? `<span class="chip ${net >= pnet ? "good" : "warn"}">${money(net - pnet, true)} vs last ${payPeriod}</span>` : ""}</div>
+      <p class="hint"><b class="txt">${money(paid)}</b> paid out · <b class="txt">${money(cost)}</b> in fees and costs</p>
+      ${list.length ? payBars(list, payPeriod) : ""}
+    </section>
+    <section class="card glass">
+      ${cardHead("All time")}
+      <p class="big ${allNet < 0 ? "neg" : ""}">${money(allNet)}</p>
+      <p class="hint">${money(allPaid)} paid out · ${money(allCost)} spent${allCost > 0 ? ` · ${(allPaid / allCost).toFixed(1)}× return on fees` : ""}</p>
+    </section>
+    <section class="card glass list">
+      ${cardHead(`By firm · ${new Date().getFullYear()}`)}
+      ${firms.length ? firms.map((x) => `<div class="li"><div><b>${esc(x.f)}</b><p class="muted">${x.n ? `${x.n} payout${x.n === 1 ? "" : "s"}` : "Fees only"}</p></div><b class="${x.v < 0 ? "neg" : "pos"}">${money(x.v, true)}</b></div>`).join("")
+        : `<p class="hint">Nothing logged this year yet.</p>`}
+    </section>
+    ${list.length ? months.map((m) => { const items = list.filter((x) => x.date.startsWith(m));
+      return `<section class="card glass list span2">${cardHead(new Date(m + "-15T12:00").toLocaleDateString("en-US", { month: "long", year: "numeric" }), `<span class="${netOf(items) < 0 ? "neg" : "pos"}"><b>${money(netOf(items), true)}</b></span>`)}
+        ${items.map((x) => `<button class="li pay-row" data-pay="${x.id}"><span class="pthumb ${x.kind === "cost" ? "cost" : ""}">${x.hasImg ? `<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>` : x.kind === "cost" ? "−" : "$"}</span>
+          <div><b>${esc(x.firm || (x.kind === "cost" ? "Cost" : "Payout"))}${x.account ? ` <span class="muted">${esc(x.account)}</span>` : ""}</b><p class="muted">${fmtDate(x.date, { weekday: "short", month: "short", day: "numeric" })}${x.kind === "cost" ? " · fee" : ""}${x.note ? ` · ${esc(x.note)}` : ""}</p></div>
+          <b class="${x.kind === "cost" ? "neg" : "pos"}">${x.kind === "cost" ? "−" : "+"}${money(Number(x.amount) || 0)}</b></button>`).join("")}
+      </section>`; }).join("")
+      : `<section class="card glass span2"><p class="muted">Log each payout with its screenshot, plus eval and account fees as costs. Your net profit for the day, week, month, and year updates as you go.</p></section>`}`;
+}
+async function compressImage(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null);
+  const img = bmp || await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  let max = 1600, q = 0.82, out = "";
+  for (let k = 0; k < 8; k++) {
+    const sc = Math.min(1, max / Math.max(img.width, img.height));
+    const c = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * sc), height: Math.round(img.height * sc) });
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    out = c.toDataURL("image/jpeg", q);
+    if (out.length < 900_000) return out; // stays under Firestore's 1 MB document limit
+    if (q > 0.6) q -= 0.1; else max = Math.round(max * 0.8);
+  }
+  return out;
+}
+function payoutSheet(initial) {
+  const x = initial ? { ...initial } : { kind: "payout", date: today(), amount: "", firm: "", account: "", note: "" };
+  let kind = x.kind || "payout", img = null, imgChanged = false, removeImg = false;
+  const firms = [...new Set((store.list("payouts") || []).map((p) => p.firm).filter(Boolean))];
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet";
+  dlg.innerHTML = `<form>${sheetHead(initial ? "Edit entry" : "New entry")}
+    <div class="seg two glass" data-kind>${[["payout", "Payout"], ["cost", "Fee / cost"]].map(([k, l]) => `<button type="button" class="${k === kind ? "on" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
+    <div class="fields">
+      <label class="half">Amount ($)<input name="amount" type="number" inputmode="decimal" step="any" required value="${esc(x.amount)}" placeholder="0.00"></label>
+      <label class="half">Date<input name="date" type="date" required value="${esc(x.date)}"></label>
+      <label class="half">Firm<input name="firm" list="pay-firms" value="${esc(x.firm)}" placeholder="MyFundedPerps"></label>
+      <label class="half">Account<input name="account" value="${esc(x.account || "")}" placeholder="Direct 10K"></label>
+      <label>Note<input name="note" value="${esc(x.note || "")}" placeholder="Optional"></label>
+    </div>
+    <datalist id="pay-firms">${firms.map((f) => `<option value="${esc(f)}">`).join("")}</datalist>
+    <label class="upload glass"><input type="file" accept="image/*" hidden><span class="up-empty">＋ Add screenshot</span><img alt="" hidden></label>
+    <button type="button" class="link danger" data-noimg hidden>Remove screenshot</button>
+    <p class="error" hidden></p>
+    <button class="pill-btn full" data-save>Save</button></form>`;
+  const prev = dlg.querySelector(".upload img"), empty = dlg.querySelector(".up-empty"), rm = dlg.querySelector("[data-noimg]"), err = dlg.querySelector(".error");
+  const show = (src) => { prev.hidden = !src; empty.hidden = !!src; rm.hidden = !src; if (src) prev.src = src; };
+  if (x.hasImg) store.getImage(x.id).then((d) => { if (d && !imgChanged) show(d); }).catch(() => {});
+  dlg.querySelector("input[type=file]").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    empty.textContent = "Processing…";
+    try { img = await compressImage(f); imgChanged = true; removeImg = false; show(img); }
+    catch { empty.textContent = "Couldn't read that image. Try another."; }
+  });
+  dlg.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if ("x" in b.dataset) { e.preventDefault(); dlg.close(); }
+    else if (b.dataset.k) { kind = b.dataset.k; dlg.querySelectorAll("[data-k]").forEach((y) => y.classList.toggle("on", y === b)); }
+    else if ("noimg" in b.dataset) { img = null; imgChanged = false; removeImg = true; show(null); empty.textContent = "＋ Add screenshot"; }
+  });
+  dlg.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const id = x.id || store.newId(), save = dlg.querySelector("[data-save]");
+    const hasImg = imgChanged ? true : removeImg ? false : !!x.hasImg;
+    save.disabled = true; save.textContent = "Saving…";
+    try {
+      if (imgChanged) await store.putImage(id, img);
+      if (removeImg && x.hasImg) await store.removeImage(id);
+      await store.update("payouts", id, { kind, amount: Math.abs(Number(fd.amount)) || 0, date: fd.date, firm: fd.firm.trim(), account: fd.account.trim(), note: fd.note.trim(), hasImg, created: x.created || Date.now() });
+      dlg.close();
+    } catch (er) { err.hidden = false; err.textContent = er.message || String(er); save.disabled = false; save.textContent = "Save"; }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+function payoutView(id) {
+  const x = (store.list("payouts") || []).find((p) => p.id === id); if (!x) return;
+  const dlg = document.createElement("dialog");
+  dlg.className = "sheet wide";
+  dlg.innerHTML = `${sheetHead(`${x.kind === "cost" ? "−" : "+"}${money(Number(x.amount) || 0)}`, `${esc(x.firm || (x.kind === "cost" ? "Cost" : "Payout"))}${x.account ? ` · ${esc(x.account)}` : ""}`, `<button class="pill-btn sm ghost" data-edit>Edit</button>`)}
+    <p class="hint">${fmtDate(x.date, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}${x.kind === "cost" ? " · fee / cost" : " · payout"}${x.note ? ` · ${esc(x.note)}` : ""}</p>
+    ${x.hasImg ? `<div class="pay-img"><p class="hint">Loading screenshot…</p></div>` : `<p class="hint">No screenshot. Tap Edit to add one.</p>`}
+    <button class="link danger" data-del>Delete entry</button>`;
+  if (x.hasImg) store.getImage(id).then((d) => { const box = dlg.querySelector(".pay-img"); if (box) box.innerHTML = d ? `<a href="${d}" target="_blank" rel="noopener"><img src="${d}" alt="Payout screenshot"></a>` : `<p class="hint">Screenshot not found.</p>`; })
+    .catch(() => { const box = dlg.querySelector(".pay-img"); if (box) box.innerHTML = `<p class="hint">Couldn't load the screenshot.</p>`; });
+  dlg.addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if ("x" in b.dataset) dlg.close();
+    else if ("edit" in b.dataset) { dlg.close(); payoutSheet(x); }
+    else if ("del" in b.dataset && confirm("Delete this entry and its screenshot?")) { if (x.hasImg) await store.removeImage(id).catch(() => {}); await store.remove("payouts", id); dlg.close(); }
   });
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);
@@ -946,6 +1114,7 @@ const actions = {
   },
 
   "edit-supps": () => suppsSheet(),
+  "add-payout": () => payoutSheet(),
 
   "add-friend": () => modal("Add a friend", [
     { name: "code", label: "Their friend code", required: true, placeholder: "ABC234" }
@@ -969,7 +1138,7 @@ const actions = {
   appearance: () => { document.querySelector("dialog[open]")?.close(); appearanceSheet(); },
 
   export: () => {
-    const blob = new Blob([JSON.stringify({ settings: store.settings, weighins: store.list("weighins"), prs: store.list("prs"), workouts: store.list("workouts") }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ settings: store.settings, weighins: store.list("weighins"), prs: store.list("prs"), workouts: store.list("workouts"), payouts: store.list("payouts") }, null, 2)], { type: "application/json" });
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `gym-tracker-${today()}.json` });
     a.click();
   },
@@ -1054,7 +1223,7 @@ document.addEventListener("pointercancel", endDrag);
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day],[data-wview],[data-fx]");
+  const el = e.target.closest("[data-tab],[data-act],[data-seg],[data-del],[data-food],[data-supp],[data-range],[data-day],[data-wview],[data-fx],[data-pay]");
   if (!el) return;
   if (suppressClick && el.closest(".tabbar")) return;
   if (el.dataset.tab) { tab = el.dataset.tab; localStorage.setItem("rjfit-tab", tab); render(); scrollTo(0, 0); }
@@ -1063,6 +1232,7 @@ document.addEventListener("click", async (e) => {
   else if (el.dataset.day) daySheet(Number(el.dataset.day));
   else if (el.dataset.wview) workoutView(el.dataset.wview);
   else if (el.dataset.fx) friendAction(el.dataset.fx);
+  else if (el.dataset.pay) payoutView(el.dataset.pay);
   else if (el.dataset.range) { range = el.dataset.range; localStorage.setItem("rjfit-range", range); render(); }
   else if (el.dataset.del) { const [c, id] = el.dataset.del.split(":"); if (confirm("Delete this entry?")) store.remove(c, id); }
   else if (el.dataset.food) {
