@@ -48,6 +48,9 @@
   .sc-desc { font-size: 13.5px; color: var(--text-soft); line-height: 1.65; flex: 1 1 auto; }
   .sc-meta { font-size: 12px; color: var(--text-muted); display: flex; gap: 0.9rem; flex-wrap: wrap; }
   .sc-note { font-size: 11.5px; color: #FFC98A; line-height: 1.5; }
+  .sc-data { font-size: 11.5px; color: #9CC8FF; line-height: 1.5; border-left: 2px solid rgba(156,200,255,0.5); padding-left: 0.6rem; }
+  .cat-note { margin: -0.4rem 0 1.1rem; padding: 0.9rem 1.1rem; font-size: 13px; color: var(--text-soft); line-height: 1.65; border-left: 3px solid #9CC8FF; }
+  .cat-note b { color: var(--white); }
   .sc-actions { display: flex; gap: 8px; margin-top: 0.4rem; flex-wrap: wrap; }
   .btn { border: 1px solid var(--line-strong); background: transparent; color: var(--white); padding: 0.55rem 1rem; border-radius: 999px; font: 600 13px 'DM Sans', sans-serif; cursor: pointer; text-decoration: none; transition: all 0.15s; }
   .btn:hover { border-color: rgba(255,255,255,0.55); color: var(--white); }
@@ -143,6 +146,9 @@
 
 <script>
 const CATS = ["Bias & Momentum", "Entries & Strategy", "Levels & Liquidity", "Order Flow"];
+const CAT_NOTES = {
+  "Order Flow": "<b>About the data:</b> these scripts use TradingView's footprint data (Pine's <code>request.footprint()</code>), not a raw tick-by-tick CME feed. TradingView builds the footprint and decides which trades count as buys or sells, and groups prices into rows, so numbers can differ from dedicated order-flow platforms like Sierra Chart, ATAS, Bookmap, or Quantower running on a Rithmic or CQG feed. There's no order book (DOM) or market-by-order data. CME data on TradingView is also delayed unless you have a real-time CME subscription. Use these for context, not as exchange-grade order flow."
+};
 const SCRIPTS = [
   { file: "auto_tf_rsi", name: "Auto-TF Ultimate RSI", short: "Auto RSI", cat: "Bias & Momentum", status: "ok", tf: "Any · auto-switching",
     desc: "One RSI pane that changes its settings with the chart timeframe: BIAS 14/9 (80/20) on 1H and up, SETUP 10/7 (65/35) on 6–59m, ENTRY 8/5 (75/25) on 5m and below. Ultimate (augmented) formula, gradient fills, entry dots, and alerts.",
@@ -162,12 +168,16 @@ const SCRIPTS = [
   { file: "dol_pot", name: "DOL + Probability of Touch", short: "DOL", cat: "Levels & Liquidity", status: "ok", tf: "Any",
     desc: "Draw on Liquidity: PDH/PDL, PWH/PWL, Asia and London session highs and lows, and unswept BSL/SSL swings, an HTF bias, and the nearest draw in that direction, with a probability-of-touch reading for every level." },
   { file: "scalp_levels_smt", name: "NQ Scalp Levels + SMT", short: "Scalp Levels", cat: "Levels & Liquidity", status: "beta", tf: "15s – 5m",
+    data: "The volume profile, POC, and LVNs are estimated from the chart's candles on TradingView, not tick-by-tick CME data.",
     desc: "00:00 and 03:00 New York opens, previous day and week highs and lows, developing POC, value area, and LVNs, manual options levels (call wall, put wall, gamma flip), and SMT divergence against ES." },
   { file: "nq_volume_bubbles_orderflow", name: "NQ Volume Bubbles + Order Flow", short: "NQ Flow", cat: "Order Flow", status: "ok", premium: true, tf: "Any · NQ1! / MNQ1!",
+    data: "Based on TradingView footprint data, not tick-by-tick CME data. The 4H zones are rebuilt from the chart's own footprint rows.",
     desc: "Footprint-based volume bubbles at the POC and the strongest buy/sell imbalance zones, built from the 4H and shown on every lower timeframe. Auto row sizing, age and distance cleanup, and alerts." },
   { file: "nq_delta_cvd", name: "NQ Delta + CVD", short: "Delta/CVD", cat: "Order Flow", status: "ok", premium: true, tf: "Any · NQ1! / MNQ1!",
+    data: "Based on TradingView footprint data, not tick-by-tick CME data. Delta values may differ from other platforms.",
     desc: "A companion pane to NQ Flow: bar delta or cumulative volume delta from footprint data, with a CVD reset each session or never." },
   { file: "triple_profile", name: "Triple Profile", short: "3 Profiles", cat: "Order Flow", status: "beta", premium: true, tf: "Any · NQ1! / MNQ1!",
+    data: "Delta uses TradingView footprint data. The volume and TPO profiles are estimated from the chart's candles, not tick data.",
     desc: "Volume, delta, and TPO session profiles side by side, with levels drawn where thin volume, single prints, and delta outliers line up, plus absorption bubbles." }
 ];
 
@@ -236,6 +246,7 @@ function card(s) {
     '<div class="sc-name"></div><div class="sc-desc"></div>' +
     '<div class="sc-meta"><span class="m-tf"></span><span class="m-lines"></span></div>' +
     (s.note ? '<div class="sc-note"></div>' : "") +
+    (s.data ? '<div class="sc-data"></div>' : "") +
     '<div class="sc-actions"><button class="btn primary b-copy">Copy</button><button class="btn b-view">View code</button>' +
     '<a class="btn b-dl">Download</a></div>';
   el.querySelector(".sc-short").textContent = s.short;
@@ -244,6 +255,7 @@ function card(s) {
   el.querySelector(".m-tf").textContent = "⏱ " + s.tf;
   el.querySelector(".m-lines").textContent = s.lines ? s.lines + " lines" : "";
   if (s.note) el.querySelector(".sc-note").textContent = s.note;
+  if (s.data) el.querySelector(".sc-data").textContent = s.data;
   const dl = el.querySelector(".b-dl");
   dl.href = "/scripts/pine/" + s.file + ".pine"; dl.setAttribute("download", s.file + ".pine");
   const cp = el.querySelector(".b-copy");
@@ -269,7 +281,9 @@ function render() {
     h.firstChild.textContent = c; h.lastChild.textContent = list.length + (list.length === 1 ? " script" : " scripts");
     const grid = document.createElement("div"); grid.className = "grid";
     list.forEach((s) => grid.appendChild(card(s)));
-    g.appendChild(h); g.appendChild(grid);
+    g.appendChild(h);
+    if (CAT_NOTES[c]) { const n = document.createElement("div"); n.className = "glass cat-note"; n.innerHTML = CAT_NOTES[c]; g.appendChild(n); }
+    g.appendChild(grid);
   });
   $("#empty").style.display = shown ? "none" : "block";
 }
