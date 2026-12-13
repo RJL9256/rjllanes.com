@@ -1,0 +1,130 @@
+// This work is licensed under Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+// https://creativecommons.org/licenses/by-nc-sa/4.0/
+// Augmented RSI formula and pane style adapted from "Ultimate RSI [LuxAlgo]" (c) LuxAlgo.
+// Changes: Pine v6, timeframe-based auto profiles (BIAS / SETUP / ENTRY), classic RSI option,
+// timeframe-aware levels, entry cross markers, profile tag, and alerts.
+
+//@version=6
+indicator("Auto-TF Ultimate RSI (4H bias · 15m setup · 5m entry)", shorttitle = "Auto RSI", overlay = false)
+
+// ════════════════════════════════════════════════════════════════════════════
+// One RSI that picks its settings from the chart timeframe:
+//   ≥ 1h  → BIAS  (default 14 / 9)  — read the 50 line and trend ranges
+//   15m   → SETUP (default 10 / 7)  — pullback zones
+//   ≤ 5m  → ENTRY (default 8 / 5)   — extremes + signal-line cross
+// Other timeframes use the nearest profile.
+// ════════════════════════════════════════════════════════════════════════════
+
+const string G_B = "BIAS profile (1h and above)"
+bLen = input.int(14, "RSI length", minval = 2, group = G_B)
+bSig = input.int(9, "Signal length", minval = 1, group = G_B)
+bOB  = input.int(80, "Upper level", group = G_B)
+bOS  = input.int(20, "Lower level", group = G_B)
+
+const string G_S = "SETUP profile (6m – 59m)"
+sLen = input.int(10, "RSI length", minval = 2, group = G_S)
+sSig = input.int(7, "Signal length", minval = 1, group = G_S)
+sOB  = input.int(65, "Pullback zone (downtrend)", group = G_S, tooltip = "In a downtrend, look for bounces into this level.")
+sOS  = input.int(35, "Pullback zone (uptrend)", group = G_S, tooltip = "In an uptrend, look for dips into this level.")
+
+const string G_E = "ENTRY profile (5m and below)"
+eLen = input.int(8, "RSI length", minval = 2, group = G_E)
+eSig = input.int(5, "Signal length", minval = 1, group = G_E)
+eOB  = input.int(75, "Overbought", group = G_E)
+eOS  = input.int(25, "Oversold", group = G_E)
+
+const string G_C = "Calculation"
+src     = input.source(close, "Source", group = G_C)
+formula = input.string("Ultimate (augmented)", "Formula", options = ["Ultimate (augmented)", "Classic RSI"], group = G_C, tooltip = "Ultimate: the move counts as the full range whenever price makes a new high or low over the length, so it reacts faster to breakouts.")
+meth1   = input.string("RMA", "RSI method", options = ["EMA", "SMA", "RMA", "TMA"], group = G_C)
+meth2   = input.string("EMA", "Signal method", options = ["EMA", "SMA", "RMA", "TMA"], group = G_C)
+
+const string G_ST = "Style"
+rsiCss  = input.color(color.silver, "RSI color", inline = "r", group = G_ST)
+autoCss = input.bool(true, "Auto", inline = "r", group = G_ST, tooltip = "Auto uses your chart's text color.")
+sigCss  = input.color(#ff5d00, "Signal color", group = G_ST)
+obCss   = input.color(#089981, "Upper", inline = "ob", group = G_ST)
+obArea  = input.color(color.new(#089981, 80), "", inline = "ob", group = G_ST)
+osCss   = input.color(#f23645, "Lower", inline = "os", group = G_ST)
+osArea  = input.color(color.new(#f23645, 80), "", inline = "os", group = G_ST)
+showMid = input.bool(true, "Show 50 line", group = G_ST)
+showTag = input.bool(true, "Show profile name", group = G_ST)
+
+// ── pick profile from the chart timeframe ──
+int    tf      = timeframe.in_seconds()
+int    profile = tf >= 3600 ? 0 : tf > 300 ? 1 : 2
+string pName   = profile == 0 ? "BIAS" : profile == 1 ? "SETUP" : "ENTRY"
+int    len     = profile == 0 ? bLen : profile == 1 ? sLen : eLen
+int    sigLen  = profile == 0 ? bSig : profile == 1 ? sSig : eSig
+float  obLvl   = profile == 0 ? bOB : profile == 1 ? sOB : eOB
+float  osLvl   = profile == 0 ? bOS : profile == 1 ? sOS : eOS
+
+// ── moving average helper: every type is computed on every bar, then one is picked ──
+pick(float x, int l, string m) =>
+    float e = ta.ema(x, l)
+    float s = ta.sma(x, l)
+    float r = ta.rma(x, l)
+    float t = ta.sma(s, l)
+    m == "EMA" ? e : m == "SMA" ? s : m == "TMA" ? t : r
+
+// ── augmented ("ultimate") RSI ──
+float hi   = ta.highest(src, len)
+float lo   = ta.lowest(src, len)
+float rng  = hi - lo
+float d    = src - src[1]
+float diff = hi > hi[1] ? rng : lo < lo[1] ? -rng : d
+float aNum = pick(diff, len, meth1)
+float aDen = pick(math.abs(diff), len, meth1)
+float uRsi = aDen == 0 ? 50 : aNum / aDen * 50 + 50
+
+// ── classic RSI (same smoothing choice) ──
+float cNum = pick(d, len, meth1)
+float cDen = pick(math.abs(d), len, meth1)
+float cRsi = cDen == 0 ? 50 : cNum / cDen * 50 + 50
+
+float rsi = formula == "Classic RSI" ? cRsi : uRsi
+float sig = pick(rsi, sigLen, meth2)
+
+// ── plots ──
+color rc = rsi > obLvl ? obCss : rsi < osLvl ? osCss : autoCss ? chart.fg_color : rsiCss
+pR   = plot(rsi, "Ultimate RSI", rc)
+plot(sig, "Signal Line", sigCss)
+pUp  = plot(obLvl, color = na, editable = false)
+pAvg = plot(50, color = na, editable = false)
+pDn  = plot(osLvl, color = na, editable = false)
+
+// solid fill beyond the levels
+fill(pR, pUp, rsi > obLvl ? obArea : na)
+fill(pDn, pR, rsi < osLvl ? osArea : na)
+
+// gradient between 50 and the levels
+fill(pR, pAvg, obLvl, 50, obArea, color.new(chart.bg_color, 100))
+fill(pAvg, pR, 50, osLvl, color.new(chart.bg_color, 100), osArea)
+
+// dashed level lines (line objects, because the levels change with the timeframe)
+color lvlC = color.new(color.gray, 30)
+var line lU = line.new(bar_index, obLvl, bar_index + 1, obLvl, extend = extend.both, color = lvlC, style = line.style_dashed)
+var line lM = line.new(bar_index, 50, bar_index + 1, 50, extend = extend.both, color = lvlC, style = line.style_dashed)
+var line lL = line.new(bar_index, osLvl, bar_index + 1, osLvl, extend = extend.both, color = lvlC, style = line.style_dashed)
+if barstate.islast
+    line.set_xy1(lU, bar_index - 1, obLvl)
+    line.set_xy2(lU, bar_index, obLvl)
+    line.set_xy1(lL, bar_index - 1, osLvl)
+    line.set_xy2(lL, bar_index, osLvl)
+    line.set_color(lM, showMid ? lvlC : color.new(color.gray, 100))
+
+// cross markers (entry profile only — the trigger)
+bool crossUp = ta.crossover(rsi, sig)
+bool crossDn = ta.crossunder(rsi, sig)
+bool xUp = profile == 2 and crossUp and rsi < 50
+bool xDn = profile == 2 and crossDn and rsi > 50
+plotshape(xUp, "Bull cross", shape.circle, location.bottom, obCss, size = size.tiny)
+plotshape(xDn, "Bear cross", shape.circle, location.top, osCss, size = size.tiny)
+
+// profile tag
+var table tag = table.new(position.top_right, 1, 1)
+if showTag and barstate.islast
+    table.cell(tag, 0, 0, pName + "  " + str.tostring(len) + "/" + str.tostring(sigLen), text_color = color.gray, text_size = size.small)
+
+alertcondition(xUp, "Entry: bull cross", "{{ticker}} 5m RSI crossed up through its signal below 50")
+alertcondition(xDn, "Entry: bear cross", "{{ticker}} 5m RSI crossed down through its signal above 50")

@@ -1,0 +1,157 @@
+//@version=6
+indicator("MTF Bias Dashboard (Trend + Ultimate RSI)", shorttitle = "MTF Bias", overlay = true)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Dashboard on the price chart: trend + RSI for six timeframes, an HTF bias
+// verdict, and a volatility read. RSI uses the same "ultimate" (augmented)
+// formula and per-timeframe profiles as Auto RSI, so the numbers line up:
+//   ≥ 1h → 14 / 9 (80/20)   6m–59m → 10 / 7 (65/35)   ≤ 5m → 8 / 5 (75/25)
+// Values update live (they are not locked to closed candles).
+// ════════════════════════════════════════════════════════════════════════════
+
+const string G_T = "Timeframes"
+tf1 = input.timeframe("1",   "Row 1", group = G_T)
+tf2 = input.timeframe("5",   "Row 2", group = G_T)
+tf3 = input.timeframe("15",  "Row 3", group = G_T)
+tf4 = input.timeframe("60",  "Row 4 (HTF)", group = G_T)
+tf5 = input.timeframe("240", "Row 5 (HTF)", group = G_T)
+tf6 = input.timeframe("D",   "Row 6 (HTF)", group = G_T, tooltip = "Rows 4–6 decide the HTF BIAS verdict.")
+
+const string G_TR = "Trend"
+fastLen = input.int(20, "Fast EMA", minval = 1, group = G_TR)
+slowLen = input.int(50, "Slow EMA", minval = 2, group = G_TR, tooltip = "Bullish: close above fast EMA and fast above slow. Bearish: the opposite. Anything else: Mixed.")
+
+const string G_R = "RSI (match your Auto RSI settings)"
+ultimate = input.string("Ultimate (augmented)", "Formula", options = ["Ultimate (augmented)", "Classic RSI"], group = G_R) == "Ultimate (augmented)"
+bLen = input.int(14, "BIAS length / signal", inline = "b", group = G_R)
+bSig = input.int(9, "", inline = "b", group = G_R)
+bOB  = input.int(80, "BIAS levels", inline = "bl", group = G_R)
+bOS  = input.int(20, "", inline = "bl", group = G_R)
+sLen = input.int(10, "SETUP length / signal", inline = "s", group = G_R)
+sSig = input.int(7, "", inline = "s", group = G_R)
+sOB  = input.int(65, "SETUP levels", inline = "sl", group = G_R)
+sOS  = input.int(35, "", inline = "sl", group = G_R)
+eLen = input.int(8, "ENTRY length / signal", inline = "e", group = G_R)
+eSig = input.int(5, "", inline = "e", group = G_R)
+eOB  = input.int(75, "ENTRY levels", inline = "el", group = G_R)
+eOS  = input.int(25, "", inline = "el", group = G_R)
+
+const string G_S = "Style"
+tPos  = input.string(position.top_right, "Position", options = [position.top_right, position.top_center, position.top_left, position.middle_right, position.bottom_right, position.bottom_left], group = G_S)
+tSize = input.string(size.small, "Text size", options = [size.tiny, size.small, size.normal], group = G_S)
+bgC   = input.color(#0F1117, "Background", inline = "c1", group = G_S)
+hdC   = input.color(#1A1E29, "Header", inline = "c1", group = G_S)
+acC   = input.color(#2962FF, "Accent", inline = "c1", group = G_S)
+txC   = input.color(#D1D4DC, "Text", inline = "c2", group = G_S)
+dmC   = input.color(#787B86, "Dim", inline = "c2", group = G_S)
+upC   = input.color(#089981, "Bull", inline = "c3", group = G_S)
+dnC   = input.color(#f23645, "Bear", inline = "c3", group = G_S)
+mxC   = input.color(#FFB74D, "Mixed", inline = "c3", group = G_S)
+
+// ── profile helpers (pick settings from a timeframe's length in seconds) ──
+lenFor(int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
+sigFor(int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
+obFor(int sec)  => sec >= 3600 ? bOB : sec > 300 ? sOB : eOB
+osFor(int sec)  => sec >= 3600 ? bOS : sec > 300 ? sOS : eOS
+
+tfName(int sec) =>
+    sec < 60 ? str.tostring(sec) + "s" :
+     sec < 3600 ? str.tostring(math.round(sec / 60)) + "m" :
+     sec < 86400 ? str.tostring(math.round(sec / 3600)) + "h" :
+     sec < 604800 ? str.tostring(math.round(sec / 86400)) + "D" :
+     sec < 2419200 ? str.tostring(math.round(sec / 604800)) + "W" : "M"
+
+// ── augmented ("ultimate") RSI, same math as Auto RSI (RMA smoothing) ──
+aRsi(float s, int len, bool ult) =>
+    float hi   = ta.highest(s, len)
+    float lo   = ta.lowest(s, len)
+    float rng  = hi - lo
+    float d    = s - s[1]
+    float aug  = hi > hi[1] ? rng : lo < lo[1] ? -rng : d
+    float diff = ult ? aug : d
+    float num  = ta.rma(diff, len)
+    float den  = ta.rma(math.abs(diff), len)
+    den == 0 ? 50.0 : num / den * 50 + 50
+
+// ── everything one timeframe needs, computed on that timeframe ──
+tfData(int len, int sigLen, bool ult) =>
+    float ef = ta.ema(close, fastLen)
+    float es = ta.ema(close, slowLen)
+    int   tr = close > ef and ef > es ? 1 : close < ef and ef < es ? -1 : 0
+    float r  = aRsi(close, len, ult)
+    float sg = ta.ema(r, sigLen)
+    [tr, r, sg]
+
+int s1 = timeframe.in_seconds(tf1)
+int s2 = timeframe.in_seconds(tf2)
+int s3 = timeframe.in_seconds(tf3)
+int s4 = timeframe.in_seconds(tf4)
+int s5 = timeframe.in_seconds(tf5)
+int s6 = timeframe.in_seconds(tf6)
+
+[t1, r1, g1] = request.security(syminfo.tickerid, tf1, tfData(lenFor(s1), sigFor(s1), ultimate))
+[t2, r2, g2] = request.security(syminfo.tickerid, tf2, tfData(lenFor(s2), sigFor(s2), ultimate))
+[t3, r3, g3] = request.security(syminfo.tickerid, tf3, tfData(lenFor(s3), sigFor(s3), ultimate))
+[t4, r4, g4] = request.security(syminfo.tickerid, tf4, tfData(lenFor(s4), sigFor(s4), ultimate))
+[t5, r5, g5] = request.security(syminfo.tickerid, tf5, tfData(lenFor(s5), sigFor(s5), ultimate))
+[t6, r6, g6] = request.security(syminfo.tickerid, tf6, tfData(lenFor(s6), sigFor(s6), ultimate))
+
+// ── volatility: current ATR vs its 100-bar average on the chart timeframe ──
+float atrNow  = ta.atr(14)
+float atrBase = ta.sma(atrNow, 100)
+float vRatio  = atrBase > 0 ? atrNow / atrBase : 1.0
+string vTxt   = vRatio < 0.8 ? "Low" : vRatio > 1.25 ? "High" : "Normal"
+color  vCol   = vRatio < 0.8 ? dmC : vRatio > 1.25 ? mxC : txC
+
+// ── HTF bias verdict from rows 4–6 ──
+int htfSum = nz(t4) + nz(t5) + nz(t6)
+string bTxt = htfSum == 3 ? "Bullish" : htfSum == -3 ? "Bearish" : htfSum > 0 ? "Lean bull" : htfSum < 0 ? "Lean bear" : "Mixed"
+color  bCol = htfSum == 3 ? upC : htfSum == -3 ? dnC : htfSum > 0 ? color.new(upC, 30) : htfSum < 0 ? color.new(dnC, 30) : mxC
+
+// ── table ──
+var table t = table.new(tPos, 4, 9, bgcolor = bgC, frame_color = hdC, frame_width = 1, border_color = hdC, border_width = 1)
+
+trendTxt(int tr) => tr == 1 ? "Bullish" : tr == -1 ? "Bearish" : "Mixed"
+
+drawRow(int row, int sec, int tr, float r, float g) =>
+    color trC = tr == 1 ? upC : tr == -1 ? dnC : mxC
+    float ob  = obFor(sec)
+    float os  = osFor(sec)
+    color rC  = na(r) ? dmC : r > ob ? upC : r < os ? dnC : txC
+    bool  mUp = r > g
+    table.cell(t, 0, row, tfName(sec), text_color = dmC, text_halign = text.align_left, text_size = tSize)
+    table.cell(t, 1, row, na(tr) ? "—" : trendTxt(tr), text_color = trC, text_halign = text.align_left, text_size = tSize)
+    table.cell(t, 2, row, na(r) ? "—" : str.tostring(r, "#.0"), text_color = rC, text_halign = text.align_right, text_size = tSize)
+    table.cell(t, 3, row, na(r) or na(g) ? "" : mUp ? "▲" : "▼", text_color = mUp ? upC : dnC, text_size = tSize)
+
+if barstate.islast
+    // header
+    table.cell(t, 0, 0, "MTF", text_color = acC, text_halign = text.align_left, text_size = tSize, bgcolor = hdC)
+    table.cell(t, 1, 0, "HTF BIAS", text_color = dmC, text_size = tSize, bgcolor = hdC)
+    table.cell(t, 2, 0, syminfo.ticker, text_color = txC, text_halign = text.align_right, text_size = tSize, bgcolor = hdC)
+    table.cell(t, 3, 0, "", bgcolor = hdC)
+    // summary
+    table.cell(t, 0, 1, "VOL", text_color = dmC, text_halign = text.align_left, text_size = tSize)
+    table.cell(t, 1, 1, vTxt, text_color = vCol, text_halign = text.align_left, text_size = tSize)
+    table.cell(t, 2, 1, bTxt, text_color = bCol, text_halign = text.align_right, text_size = tSize)
+    table.cell(t, 3, 1, "", text_size = tSize)
+    // column titles
+    table.cell(t, 0, 2, "TF", text_color = dmC, text_halign = text.align_left, text_size = tSize, bgcolor = hdC)
+    table.cell(t, 1, 2, "TREND", text_color = dmC, text_halign = text.align_left, text_size = tSize, bgcolor = hdC)
+    table.cell(t, 2, 2, "RSI", text_color = dmC, text_halign = text.align_right, text_size = tSize, bgcolor = hdC)
+    table.cell(t, 3, 2, "MOM", text_color = dmC, text_size = tSize, bgcolor = hdC)
+    // rows
+    drawRow(3, s1, t1, r1, g1)
+    drawRow(4, s2, t2, r2, g2)
+    drawRow(5, s3, t3, r3, g3)
+    drawRow(6, s4, t4, r4, g4)
+    drawRow(7, s5, t5, r5, g5)
+    drawRow(8, s6, t6, r6, g6)
+
+// ── alerts ──
+var int prevSum = 0
+bool flipBull = htfSum == 3 and prevSum != 3
+bool flipBear = htfSum == -3 and prevSum != -3
+prevSum := htfSum
+alertcondition(flipBull, "HTF bias turned fully bullish", "{{ticker}}: 1h, 4h and D trends all bullish")
+alertcondition(flipBear, "HTF bias turned fully bearish", "{{ticker}}: 1h, 4h and D trends all bearish")

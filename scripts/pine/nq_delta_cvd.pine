@@ -1,0 +1,29 @@
+//@version=6
+indicator("NQ Delta + CVD", shorttitle = "Delta/CVD", overlay = false, format = format.volume)
+
+// Pane companion to "NQ Volume Bubbles + Order Flow".
+// Uses request.footprint() (Premium/Ultimate plan, real-volume symbol like NQ1!/MNQ1!).
+
+mode      = input.string("Bar delta", "Show", options = ["Bar delta", "Cumulative delta (CVD)"])
+cvdReset  = input.string("Each session", "CVD reset", options = ["Each session", "Never"])
+ticks     = input.int(4, "Ticks per row", minval = 1, tooltip = "Doesn't change bar delta; kept so the footprint request matches the overlay.")
+showMA    = input.bool(false, "Delta moving average")
+maLen     = input.int(14, "MA length", minval = 2)
+bullC     = input.color(#26A69A, "Buyers", inline = "c")
+bearC     = input.color(#EF5350, "Sellers", inline = "c")
+
+footprint fp = request.footprint(ticks, 70, 300)
+float d = na(fp) ? na : fp.delta()
+
+var float cvd = 0.0
+if cvdReset == "Each session" and timeframe.change("D")
+    cvd := 0.0
+cvd += nz(d)
+
+bool showDelta = mode == "Bar delta"
+float dMA = ta.sma(d, maLen)
+
+plot(showDelta ? d : na, "Delta", d >= 0 ? bullC : bearC, style = plot.style_columns)
+plot(showDelta and showMA ? dMA : na, "Delta MA", color.silver, 1)
+plot(not showDelta and not na(d) ? cvd : na, "CVD", cvd >= 0 ? bullC : bearC, 2)
+hline(0, "Zero", color.new(color.gray, 50))

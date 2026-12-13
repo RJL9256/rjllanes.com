@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>TradingView Scripts — RJ Llanes</title>
+<meta name="description" content="A library of Pine Script v6 indicators for NQ futures scalping. Tap a script to copy it into TradingView.">
+<meta name="theme-color" content="#0D1222">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600&family=DM+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .lib-hero { padding: 8.5rem 3.5rem 3rem; background: radial-gradient(900px 500px at 85% 0%, var(--purple-glow) 0%, rgba(46,31,77,0) 70%), var(--ink); }
+  .lib-hero h1 { font-family: 'Cormorant Garamond', serif; font-weight: 300; color: var(--white); font-size: clamp(2.6rem, 5.4vw, 4.4rem); line-height: 1.05; margin-bottom: 0.8rem; }
+  .lib-hero p { color: var(--text-soft); max-width: 640px; font-size: 16px; }
+  .lib-stats { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 1.8rem; }
+  .lib-stat { padding: 0.9rem 1.2rem; min-width: 130px; }
+  .lib-stat b { display: block; font-family: 'Cormorant Garamond', serif; font-size: 1.9rem; font-weight: 500; color: var(--white); line-height: 1.1; }
+  .lib-stat span { font-size: 12px; color: var(--text-muted); }
+
+  .lib { padding: 2rem 3.5rem 5rem; background: var(--ink); }
+  .lib-tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 1.8rem; position: sticky; top: 64px; z-index: 5; padding: 0.8rem 0; background: linear-gradient(var(--ink) 75%, rgba(13,18,34,0)); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--line-strong); background: var(--glass); color: var(--text-soft); padding: 0.45rem 0.95rem; border-radius: 999px; font: 500 13px 'DM Sans', sans-serif; cursor: pointer; transition: all 0.15s; }
+  .chip:hover { color: var(--white); border-color: rgba(255,255,255,0.4); }
+  .chip.on { background: var(--lilac); color: var(--ink); border-color: var(--lilac); }
+  .search { margin-left: auto; flex: 0 1 280px; background: var(--glass); border: 1px solid var(--line-strong); border-radius: 999px; color: var(--white); padding: 0.55rem 1rem; font: 14px 'DM Sans', sans-serif; outline: none; }
+  .search:focus { border-color: var(--lilac); }
+
+  .group-title { font-family: 'Cormorant Garamond', serif; font-size: 1.7rem; color: var(--white); font-weight: 400; margin: 2.2rem 0 1rem; display: flex; align-items: baseline; gap: 0.7rem; }
+  .group-title small { font: 500 12px 'DM Sans', sans-serif; color: var(--text-muted); letter-spacing: 0.1em; text-transform: uppercase; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1100px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .lib, .lib-hero { padding-left: 1.3rem; padding-right: 1.3rem; } .search { margin-left: 0; flex-basis: 100%; } .lib-tools { top: 56px; } }
+
+  .sc { padding: 1.4rem 1.5rem; display: flex; flex-direction: column; gap: 0.55rem; cursor: pointer; transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s; position: relative; }
+  .sc:hover { border-color: rgba(201,179,240,0.5); transform: translateY(-2px); box-shadow: 0 14px 36px rgba(0,0,0,0.35); }
+  .sc:focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+  .sc-top { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
+  .sc-short { font: 500 12px 'JetBrains Mono', monospace; color: var(--lilac); }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; }
+  .badge { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; padding: 0.2rem 0.55rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-muted); white-space: nowrap; }
+  .badge.ok { color: var(--mint); border-color: rgba(110,231,183,0.4); }
+  .badge.beta { color: #FFC98A; border-color: rgba(255,201,138,0.4); }
+  .badge.prem { color: var(--lilac); border-color: rgba(201,179,240,0.4); }
+  .sc-name { font-family: 'Cormorant Garamond', serif; font-size: 1.45rem; color: var(--white); line-height: 1.2; font-weight: 500; }
+  .sc-desc { font-size: 13.5px; color: var(--text-soft); line-height: 1.65; flex: 1 1 auto; }
+  .sc-meta { font-size: 12px; color: var(--text-muted); display: flex; gap: 0.9rem; flex-wrap: wrap; }
+  .sc-note { font-size: 11.5px; color: #FFC98A; line-height: 1.5; }
+  .sc-actions { display: flex; gap: 8px; margin-top: 0.4rem; flex-wrap: wrap; }
+  .btn { border: 1px solid var(--line-strong); background: transparent; color: var(--white); padding: 0.55rem 1rem; border-radius: 999px; font: 600 13px 'DM Sans', sans-serif; cursor: pointer; text-decoration: none; transition: all 0.15s; }
+  .btn:hover { border-color: rgba(255,255,255,0.55); color: var(--white); }
+  .btn.primary { background: var(--white); color: var(--ink); border-color: var(--white); }
+  .btn.primary:hover { background: var(--lilac); border-color: var(--lilac); color: var(--ink); }
+  .btn.done { background: var(--mint); border-color: var(--mint); color: var(--ink); }
+
+  .how { margin-top: 3.5rem; padding: 1.8rem 2rem; }
+  .how h3 { font-family: 'Cormorant Garamond', serif; font-size: 1.6rem; font-weight: 400; color: var(--white); margin-bottom: 0.8rem; }
+  .how ol { padding-left: 1.2rem; color: var(--text-soft); font-size: 14.5px; display: flex; flex-direction: column; gap: 0.35rem; }
+  .how p { color: var(--text-muted); font-size: 12.5px; margin-top: 1rem; }
+  .empty { color: var(--text-muted); padding: 2rem 0; display: none; }
+
+  /* code viewer */
+  .modal { position: fixed; inset: 0; z-index: 200; background: rgba(6,8,16,0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 1.2rem; }
+  .modal.open { display: flex; }
+  .sheet { width: min(980px, 100%); max-height: 88vh; display: flex; flex-direction: column; background: var(--ink-2); border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+  .sheet-head { display: flex; align-items: center; gap: 0.8rem; padding: 1rem 1.3rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .sheet-head h4 { font-family: 'Cormorant Garamond', serif; font-size: 1.4rem; font-weight: 500; color: var(--white); margin-right: auto; }
+  .sheet pre { margin: 0; padding: 1.1rem 1.3rem; overflow: auto; font: 12.5px/1.6 'JetBrains Mono', monospace; color: #D6DAE6; background: #0A0E1B; flex: 1 1 auto; white-space: pre; tab-size: 4; }
+  .x { background: none; border: none; color: var(--text-muted); font-size: 1.6rem; cursor: pointer; line-height: 1; padding: 0 0.3rem; }
+  .x:hover { color: var(--white); }
+
+  .toast { position: fixed; left: 50%; bottom: max(1.5rem, env(safe-area-inset-bottom)); transform: translate(-50%, 140%); background: var(--white); color: var(--ink); padding: 0.75rem 1.2rem; border-radius: 999px; font-weight: 600; font-size: 14px; z-index: 300; opacity: 0; visibility: hidden; transition: transform 0.25s, opacity 0.25s, visibility 0.25s; box-shadow: 0 10px 30px rgba(0,0,0,0.4); max-width: calc(100% - 2rem); text-align: center; }
+  .toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
+  .nav-links a.active { color: var(--white); }
+</style>
+</head>
+<body>
+
+<nav>
+  <a href="/" class="nav-logo">RJL</a>
+  <button class="nav-hamburger" aria-label="Toggle menu" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <ul class="nav-links">
+    <li><a href="/#about">About</a></li>
+    <li><a href="/#experience">Experience</a></li>
+    <li><a href="/#projects">Projects</a></li>
+    <li><a href="/scripts" class="active">Scripts</a></li>
+    <li><a href="/#contact">Contact</a></li>
+    <li><a href="/cards" class="nav-play">♠ Card Room</a></li>
+  </ul>
+</nav>
+
+<header class="lib-hero">
+  <p class="section-label">Pine Script v6 · TradingView</p>
+  <h1>Script Library</h1>
+  <p>Indicators I've built for scalping NQ futures. HTF bias, CRT and OTE entries, liquidity levels, and order flow. Tap any script to copy it, then paste it into TradingView's Pine Editor.</p>
+  <div class="lib-stats">
+    <div class="glass lib-stat"><b id="statCount">—</b><span>scripts</span></div>
+    <div class="glass lib-stat"><b id="statLines">—</b><span>lines of Pine</span></div>
+    <div class="glass lib-stat"><b id="statOk">—</b><span>verified on chart</span></div>
+  </div>
+</header>
+
+<main class="lib">
+  <div class="lib-tools">
+    <div class="chips" id="chips"></div>
+    <input class="search" id="search" type="search" placeholder="Search scripts…" aria-label="Search scripts">
+  </div>
+  <div id="groups"></div>
+  <p class="empty" id="empty">No scripts match that search.</p>
+
+  <div class="glass how">
+    <h3>How to add a script</h3>
+    <ol>
+      <li>Tap <b>Copy</b> on a script card (or tap the card itself).</li>
+      <li>In TradingView, open the <b>Pine Editor</b>, select everything, and paste.</li>
+      <li>Click <b>Save</b>, then <b>Add to chart</b>.</li>
+    </ol>
+    <p><b>Verified</b> scripts have compiled and run on my charts. <b>Beta</b> scripts are newer and may need a fix after the first compile. Scripts marked <b>Premium</b> use TradingView's footprint data and need a Premium (or higher) plan and a real-volume symbol like NQ1! or MNQ1!. These tools are for education and chart analysis, not financial advice.</p>
+  </div>
+</main>
+
+<footer>
+  <span>© <span id="yr"></span> Reddick Jesse Llanes</span>
+  <a href="/">← Back to portfolio</a>
+</footer>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h4 id="mTitle"></h4>
+      <button class="btn primary" id="mCopy">Copy script</button>
+      <a class="btn" id="mDl" download>Download .pine</a>
+      <button class="x" id="mClose" aria-label="Close">×</button>
+    </div>
+    <pre id="mCode">Loading…</pre>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const CATS = ["Bias & Momentum", "Entries & Strategy", "Levels & Liquidity", "Order Flow"];
+const SCRIPTS = [
+  { file: "auto_tf_rsi", name: "Auto-TF Ultimate RSI", short: "Auto RSI", cat: "Bias & Momentum", status: "ok", tf: "Any · auto-switching",
+    desc: "One RSI pane that changes its settings with the chart timeframe: BIAS 14/9 (80/20) on 1H and up, SETUP 10/7 (65/35) on 6–59m, ENTRY 8/5 (75/25) on 5m and below. Ultimate (augmented) formula, gradient fills, entry dots, and alerts.",
+    note: "Formula and style adapted from Ultimate RSI [LuxAlgo], CC BY-NC-SA 4.0. Free and non-commercial only; keep the credit at the top." },
+  { file: "mtf_bias_dashboard", name: "MTF Bias Dashboard", short: "MTF Bias", cat: "Bias & Momentum", status: "beta", tf: "Any · 1m → Daily table",
+    desc: "A top-right table with trend, Ultimate RSI, and momentum for six timeframes, an HTF bias verdict from 1H, 4H, and Daily, and a volatility read. Alerts when the HTF bias turns fully bullish or bearish." },
+  { file: "checklist_strat", name: "Checklist Strat", short: "Checklist Strat", cat: "Entries & Strategy", status: "beta", tf: "1m / 5m entries",
+    desc: "Automates the four-box entry checklist: 4H bias, a CRT sweep, a PD array (FVG, iFVG, OB, or BB) in the OTE, and the RSI trigger. CRT timeframe switches with the chart, a live checklist table shows each box, and LONG/SHORT labels come with stop and targets." },
+  { file: "crt_projector", name: "CRT Projector", short: "CRT Projector", cat: "Entries & Strategy", status: "beta", tf: "1m / 5m · 30m, 1H, 4H CRT",
+    desc: "Candle Range Theory on three timeframes. Projects the 30m, 1H, and 4H candles to the right of price, draws CRH/CRL with EX1, EX2, and EXIT3, boxes the manipulation and SP zones, marks FVGs, iFVGs, and breakers inside each CRT, and fires entries with a risk/reward box." },
+  { file: "scalp_suite", name: "Scalp Suite", short: "Scalp Suite", cat: "Entries & Strategy", status: "beta", tf: "5m",
+    desc: "All-in-one: rule-based LONG/SHORT signals, entry, stop, and three take-profits mapped to resting liquidity, the MTF dashboard, previous session highs and lows, smart candles for reversals and consolidation, and a performance box." },
+  { file: "bt_ote_crt", name: "Backtest: OTE vs CRT vs Paired", short: "BT OTE/CRT", cat: "Entries & Strategy", status: "beta", tf: "Strategy Tester · 1m / 5m",
+    desc: "A Strategy Tester version of the two entry models. Switch Model between OTE only, CRT only, and Paired to compare win rate, average win and loss in R, realized risk/reward, and expectancy." },
+  { file: "fib_retracement", name: "Auto Fib Retracement", short: "Auto Fib", cat: "Levels & Liquidity", status: "ok", tf: "Any",
+    desc: "Automatic fib retracement anchored to pivots, the highest/lowest of N bars, or the prior session. Levels 0, 0.5, 0.62, 0.705, 0.79, and 1, a shaded 0.705–0.79 zone, centered labels, and an alert at the 0.62." },
+  { file: "dol_pot", name: "DOL + Probability of Touch", short: "DOL", cat: "Levels & Liquidity", status: "ok", tf: "Any",
+    desc: "Draw on Liquidity: PDH/PDL, PWH/PWL, Asia and London session highs and lows, and unswept BSL/SSL swings, an HTF bias, and the nearest draw in that direction, with a probability-of-touch reading for every level." },
+  { file: "scalp_levels_smt", name: "NQ Scalp Levels + SMT", short: "Scalp Levels", cat: "Levels & Liquidity", status: "beta", tf: "15s – 5m",
+    desc: "00:00 and 03:00 New York opens, previous day and week highs and lows, developing POC, value area, and LVNs, manual options levels (call wall, put wall, gamma flip), and SMT divergence against ES." },
+  { file: "nq_volume_bubbles_orderflow", name: "NQ Volume Bubbles + Order Flow", short: "NQ Flow", cat: "Order Flow", status: "ok", premium: true, tf: "Any · NQ1! / MNQ1!",
+    desc: "Footprint-based volume bubbles at the POC and the strongest buy/sell imbalance zones, built from the 4H and shown on every lower timeframe. Auto row sizing, age and distance cleanup, and alerts." },
+  { file: "nq_delta_cvd", name: "NQ Delta + CVD", short: "Delta/CVD", cat: "Order Flow", status: "ok", premium: true, tf: "Any · NQ1! / MNQ1!",
+    desc: "A companion pane to NQ Flow: bar delta or cumulative volume delta from footprint data, with a CVD reset each session or never." },
+  { file: "triple_profile", name: "Triple Profile", short: "3 Profiles", cat: "Order Flow", status: "beta", premium: true, tf: "Any · NQ1! / MNQ1!",
+    desc: "Volume, delta, and TPO session profiles side by side, with levels drawn where thin volume, single prints, and delta outliers line up, plus absorption bubbles." }
+];
+
+const $ = (s) => document.querySelector(s);
+const cache = {};
+let cat = "All", q = "";
+
+async function getCode(file) {
+  if (cache[file]) return cache[file];
+  const r = await fetch("/scripts/pine/" + file + ".pine", { cache: "no-cache" });
+  if (!r.ok) throw new Error("load failed");
+  cache[file] = await r.text();
+  return cache[file];
+}
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
+    let ok = false; try { ok = document.execCommand("copy"); } catch (_) {}
+    ta.remove(); return ok;
+  }
+}
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+async function copyScript(s, btn) {
+  try {
+    const code = await getCode(s.file);
+    const ok = await copyText(code);
+    if (!ok) throw new Error("copy failed");
+    if (btn) { const old = btn.textContent; btn.textContent = "Copied ✓"; btn.classList.add("done"); setTimeout(() => { btn.textContent = old; btn.classList.remove("done"); }, 1800); }
+    toast(s.name + " copied. Paste it into the Pine Editor.");
+  } catch (e) { toast("Couldn't copy. Use View code instead."); }
+}
+
+async function openCode(s) {
+  $("#mTitle").textContent = s.name;
+  $("#mDl").href = "/scripts/pine/" + s.file + ".pine";
+  $("#mDl").setAttribute("download", s.file + ".pine");
+  $("#mCode").textContent = "Loading…";
+  $("#modal").classList.add("open");
+  document.body.style.overflow = "hidden";
+  $("#mCopy").onclick = () => copyScript(s, $("#mCopy"));
+  try { $("#mCode").textContent = await getCode(s.file); } catch (e) { $("#mCode").textContent = "Couldn't load this script."; }
+}
+function closeCode() { $("#modal").classList.remove("open"); document.body.style.overflow = ""; }
+$("#mClose").onclick = closeCode;
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeCode(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCode(); });
+
+function card(s) {
+  const el = document.createElement("article");
+  el.className = "glass sc"; el.tabIndex = 0;
+  el.setAttribute("aria-label", s.name + ": copy script");
+  el.innerHTML =
+    '<div class="sc-top"><span class="sc-short"></span><div class="badges">' +
+      (s.status === "ok" ? '<span class="badge ok">Verified</span>' : '<span class="badge beta">Beta</span>') +
+      (s.premium ? '<span class="badge prem">Premium</span>' : "") +
+    '</div></div>' +
+    '<div class="sc-name"></div><div class="sc-desc"></div>' +
+    '<div class="sc-meta"><span class="m-tf"></span><span class="m-lines"></span></div>' +
+    (s.note ? '<div class="sc-note"></div>' : "") +
+    '<div class="sc-actions"><button class="btn primary b-copy">Copy</button><button class="btn b-view">View code</button>' +
+    '<a class="btn b-dl">Download</a></div>';
+  el.querySelector(".sc-short").textContent = s.short;
+  el.querySelector(".sc-name").textContent = s.name;
+  el.querySelector(".sc-desc").textContent = s.desc;
+  el.querySelector(".m-tf").textContent = "⏱ " + s.tf;
+  el.querySelector(".m-lines").textContent = s.lines ? s.lines + " lines" : "";
+  if (s.note) el.querySelector(".sc-note").textContent = s.note;
+  const dl = el.querySelector(".b-dl");
+  dl.href = "/scripts/pine/" + s.file + ".pine"; dl.setAttribute("download", s.file + ".pine");
+  const cp = el.querySelector(".b-copy");
+  el.addEventListener("click", (e) => {
+    if (e.target.closest(".b-view")) { openCode(s); return; }
+    if (e.target.closest(".b-dl")) return;
+    copyScript(s, cp);
+  });
+  el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); copyScript(s, cp); } });
+  return el;
+}
+
+function render() {
+  const g = $("#groups"); g.innerHTML = "";
+  let shown = 0;
+  CATS.forEach((c) => {
+    if (cat !== "All" && cat !== c) return;
+    const list = SCRIPTS.filter((s) => s.cat === c && (!q || (s.name + " " + s.short + " " + s.desc + " " + s.tf).toLowerCase().includes(q)));
+    if (!list.length) return;
+    shown += list.length;
+    const h = document.createElement("h2"); h.className = "group-title";
+    h.innerHTML = '<span></span><small></small>';
+    h.firstChild.textContent = c; h.lastChild.textContent = list.length + (list.length === 1 ? " script" : " scripts");
+    const grid = document.createElement("div"); grid.className = "grid";
+    list.forEach((s) => grid.appendChild(card(s)));
+    g.appendChild(h); g.appendChild(grid);
+  });
+  $("#empty").style.display = shown ? "none" : "block";
+}
+
+function chips() {
+  const box = $("#chips");
+  ["All"].concat(CATS).forEach((c) => {
+    const b = document.createElement("button");
+    b.className = "chip" + (c === cat ? " on" : ""); b.textContent = c;
+    b.onclick = () => { cat = c; box.querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === b)); render(); };
+    box.appendChild(b);
+  });
+}
+$("#search").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); render(); });
+
+$("#statCount").textContent = SCRIPTS.length;
+$("#statOk").textContent = SCRIPTS.filter((s) => s.status === "ok").length;
+$("#yr").textContent = new Date().getFullYear();
+chips(); render();
+
+// line counts (loads each file once; also warms the copy cache)
+Promise.all(SCRIPTS.map((s) => getCode(s.file).then((t) => { s.lines = t.split("\n").length; }).catch(() => {})))
+  .then(() => { $("#statLines").textContent = SCRIPTS.reduce((a, s) => a + (s.lines || 0), 0).toLocaleString(); render(); });
+</script>
+<script src="/script.js"></script>
+</body>
+</html>

@@ -1,0 +1,355 @@
+//@version=6
+indicator("DOL — Draw on Liquidity + Probability of Touch", shorttitle = "DOL", overlay = true, max_lines_count = 100, max_labels_count = 100)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Original implementation of the Draw-on-Liquidity concept:
+//   1. Tracks resting liquidity: previous day/week highs & lows, Asia & London
+//      session highs & lows, and unswept swing highs (BSL) / swing lows (SSL).
+//   2. Picks a directional bias from the higher timeframe.
+//   3. The DOL is the nearest major unswept pool in the bias direction.
+//   4. Probability of Touch (PoT) for every level, from the reflection
+//      principle for a driftless random walk:
+//          PoT = 2 · (1 − Φ( |ln(level / price)| / (σ · √T) ))
+//      σ = per-bar volatility of log returns, T = bars left in the horizon.
+// A bias / confluence tool — not a standalone entry signal.
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── INPUTS: BIAS ────────────────────────────────────────────────────────────
+const string G_B = "Bias"
+biasMode = input.string("Auto (HTF)", "Bias", options = ["Auto (HTF)", "Bullish", "Bearish"], group = G_B,
+     tooltip = "Auto: last completed HTF bar closed above the prior bar's high = strong bullish, below its low = strong bearish; otherwise bullish if it closed in the upper half of its range, bearish if lower half (weak).")
+biasTf   = input.timeframe("D", "Bias timeframe", group = G_B)
+
+// ── INPUTS: LIQUIDITY ───────────────────────────────────────────────────────
+const string G_L = "Liquidity pools"
+showPD   = input.bool(true, "Previous day high / low", group = G_L)
+showPW   = input.bool(true, "Previous week high / low", group = G_L)
+showAsia = input.bool(true, "Asia session high / low", inline = "as", group = G_L)
+asiaSess = input.session("2000-0000", "", inline = "as", group = G_L)
+showLon  = input.bool(true, "London session high / low", inline = "lo", group = G_L)
+lonSess  = input.session("0200-0500", "", inline = "lo", group = G_L)
+sessTz   = input.string("America/New_York", "Session time zone", group = G_L)
+showSw   = input.bool(true, "Swing highs (BSL) / lows (SSL)", group = G_L)
+swLen    = input.int(10, "Swing strength (bars each side)", minval = 2, group = G_L)
+swMax    = input.int(6, "Max unswept swings kept per side", minval = 1, maxval = 20, group = G_L)
+
+// ── INPUTS: PROBABILITY OF TOUCH ────────────────────────────────────────────
+const string G_P = "Probability of Touch"
+potHorizon = input.string("Rest of day", "Horizon", options = ["Rest of day", "Fixed bars"], group = G_P,
+     tooltip = "Rest of day: bars left until the daily bar closes. Fixed bars: a set number of bars ahead.")
+potBars    = input.int(26, "Fixed horizon (bars)", minval = 1, group = G_P)
+volLen     = input.int(100, "Volatility lookback (bars)", minval = 10, group = G_P)
+
+// ── INPUTS: DISPLAY ─────────────────────────────────────────────────────────
+const string G_D = "Display"
+perSide    = input.int(4, "Levels shown above / below price", minval = 1, maxval = 10, group = G_D)
+showSwept  = input.bool(true, "Show recently swept major levels (faded)", group = G_D)
+sweptKeep  = input.int(50, "Keep swept levels for (bars)", minval = 1, group = G_D)
+lineExt    = input.int(15, "Extend lines past last bar (bars)", minval = 0, maxval = 200, group = G_D)
+bslC       = input.color(#F23645, "BSL (highs)", inline = "c", group = G_D)
+sslC       = input.color(#089981, "", inline = "c", group = G_D)
+dolC       = input.color(#FFD600, "", inline = "c", group = G_D)
+showTable  = input.bool(true, "Show DOL table", group = G_D)
+tablePos   = input.string("Bottom right", "Table position", options = ["Top right", "Bottom right", "Top left", "Bottom left"], group = G_D)
+
+// ════════════════════════════════════════════════════════════════════════════
+// TYPES & HELPERS
+// ════════════════════════════════════════════════════════════════════════════
+type Liq
+    float  price
+    bool   isHigh
+    string name
+    int    bar
+    bool   major
+    bool   swept    = false
+    int    sweptBar = na
+
+// Standard normal CDF (Abramowitz & Stegun 26.2.17, |error| < 7.5e-8)
+normCdf(float x) =>
+    float t = 1.0 / (1.0 + 0.2316419 * math.abs(x))
+    float d = 0.3989422804014327 * math.exp(-x * x / 2.0)
+    float p = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
+    x >= 0 ? 1.0 - p : p
+
+checkSweep(Liq l) =>
+    if not na(l)
+        if not l.swept and (l.isHigh ? high > l.price : low < l.price)
+            l.swept    := true
+            l.sweptBar := bar_index
+
+// ════════════════════════════════════════════════════════════════════════════
+// VOLATILITY & HORIZON
+// ════════════════════════════════════════════════════════════════════════════
+float sigma   = ta.stdev(math.log(close / close[1]), volLen)
+float barMs   = timeframe.in_seconds() * 1000.0
+bool  intraD  = timeframe.in_seconds() < 86400
+float horizon = potHorizon == "Rest of day" and intraD ? math.max(1.0, (time_close("D") - time_close) / barMs) : potBars
+
+potOf(float level) =>
+    float r = na
+    if not na(sigma) and sigma > 0 and horizon > 0 and level > 0
+        float z = math.abs(math.log(level / close)) / (sigma * math.sqrt(horizon))
+        r := math.min(1.0, 2.0 * (1.0 - normCdf(z)))
+    r
+
+// ════════════════════════════════════════════════════════════════════════════
+// BIAS
+// ════════════════════════════════════════════════════════════════════════════
+[hH1, hL1, hC1, hH2, hL2] = request.security(syminfo.tickerid, biasTf, [high[1], low[1], close[1], high[2], low[2]], lookahead = barmerge.lookahead_on)
+
+int    biasDir = 1
+string biasTxt = "Bullish"
+if biasMode == "Bullish"
+    biasDir := 1
+    biasTxt := "Bullish (manual)"
+else if biasMode == "Bearish"
+    biasDir := -1
+    biasTxt := "Bearish (manual)"
+else
+    if hC1 > hH2
+        biasDir := 1
+        biasTxt := "Bullish · strong"
+    else if hC1 < hL2
+        biasDir := -1
+        biasTxt := "Bearish · strong"
+    else if hC1 >= (hH1 + hL1) / 2
+        biasDir := 1
+        biasTxt := "Bullish · weak"
+    else
+        biasDir := -1
+        biasTxt := "Bearish · weak"
+
+// ════════════════════════════════════════════════════════════════════════════
+// LIQUIDITY POOLS
+// ════════════════════════════════════════════════════════════════════════════
+[pdHigh, pdLow] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwHigh, pwLow] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+var Liq pdh = na
+var Liq pdl = na
+var Liq pwh = na
+var Liq pwl = na
+var Liq asH = na
+var Liq asL = na
+var Liq loH = na
+var Liq loL = na
+
+// Previous day / week — replaced at each new period
+if showPD and timeframe.change("D") and not na(pdHigh)
+    pdh := Liq.new(pdHigh, true, "PDH", bar_index, true)
+    pdl := Liq.new(pdLow, false, "PDL", bar_index, true)
+if showPW and timeframe.change("W") and not na(pwHigh)
+    pwh := Liq.new(pwHigh, true, "PWH", bar_index, true)
+    pwl := Liq.new(pwLow, false, "PWL", bar_index, true)
+
+// Sessions — track the range while the session runs, publish it when it ends
+bool inAsia = intraD and not na(time(timeframe.period, asiaSess, sessTz))
+bool inLon  = intraD and not na(time(timeframe.period, lonSess, sessTz))
+var float aHi = na
+var float aLo = na
+var int   aSt = na
+var float lHi = na
+var float lLo = na
+var int   lSt = na
+
+if inAsia and not inAsia[1]
+    aHi := high
+    aLo := low
+    aSt := bar_index
+else if inAsia
+    aHi := math.max(aHi, high)
+    aLo := math.min(aLo, low)
+if showAsia and not inAsia and inAsia[1] and not na(aHi)
+    asH := Liq.new(aHi, true, "Asia H", aSt, true)
+    asL := Liq.new(aLo, false, "Asia L", aSt, true)
+
+if inLon and not inLon[1]
+    lHi := high
+    lLo := low
+    lSt := bar_index
+else if inLon
+    lHi := math.max(lHi, high)
+    lLo := math.min(lLo, low)
+if showLon and not inLon and inLon[1] and not na(lHi)
+    loH := Liq.new(lHi, true, "London H", lSt, true)
+    loL := Liq.new(lLo, false, "London L", lSt, true)
+
+// Swing highs (BSL) / lows (SSL)
+var array<Liq> swH = array.new<Liq>()
+var array<Liq> swL = array.new<Liq>()
+float ph = ta.pivothigh(high, swLen, swLen)
+float pl = ta.pivotlow(low, swLen, swLen)
+if showSw and not na(ph)
+    array.push(swH, Liq.new(ph, true, "BSL", bar_index - swLen, false))
+    if array.size(swH) > swMax
+        array.shift(swH)
+if showSw and not na(pl)
+    array.push(swL, Liq.new(pl, false, "SSL", bar_index - swLen, false))
+    if array.size(swL) > swMax
+        array.shift(swL)
+
+// ════════════════════════════════════════════════════════════════════════════
+// SWEEPS — majors are flagged (and can be shown faded); swings are dropped
+// ════════════════════════════════════════════════════════════════════════════
+checkSweep(pdh)
+checkSweep(pdl)
+checkSweep(pwh)
+checkSweep(pwl)
+checkSweep(asH)
+checkSweep(asL)
+checkSweep(loH)
+checkSweep(loL)
+
+if array.size(swH) > 0
+    for i = array.size(swH) - 1 to 0
+        if high > array.get(swH, i).price
+            array.remove(swH, i)
+if array.size(swL) > 0
+    for i = array.size(swL) - 1 to 0
+        if low < array.get(swL, i).price
+            array.remove(swL, i)
+
+// ════════════════════════════════════════════════════════════════════════════
+// CANDIDATES & DOL
+// ════════════════════════════════════════════════════════════════════════════
+array<Liq> majors = array.from(pdh, pdl, pwh, pwl, asH, asL, loH, loL)
+array<Liq> above  = array.new<Liq>()
+array<Liq> below  = array.new<Liq>()
+for l in majors
+    if not na(l)
+        if not l.swept
+            if l.isHigh
+                array.push(above, l)
+            else
+                array.push(below, l)
+for l in swH
+    array.push(above, l)
+for l in swL
+    array.push(below, l)
+
+array<float> dA = array.new<float>()
+array<float> dB = array.new<float>()
+for l in above
+    array.push(dA, l.price - close)
+for l in below
+    array.push(dB, close - l.price)
+array<int> idxA = array.sort_indices(dA, order.ascending)
+array<int> idxB = array.sort_indices(dB, order.ascending)
+
+// DOL = nearest MAJOR unswept pool in the bias direction (falls back to nearest swing)
+array<Liq> side    = biasDir == 1 ? above : below
+array<int> sideIdx = biasDir == 1 ? idxA : idxB
+Liq dol = na
+for k in sideIdx
+    Liq c = array.get(side, k)
+    if c.major
+        dol := c
+        break
+if na(dol) and array.size(sideIdx) > 0
+    dol := array.get(side, array.get(sideIdx, 0))
+
+float dolPx  = na(dol) ? na : dol.price
+float dolPot = na(dol) ? na : potOf(dol.price)
+
+// Alerts state
+var float lastDolPx  = na
+var int   lastDolDir = 0
+bool dolHit = not na(lastDolPx) and (lastDolDir == 1 ? high >= lastDolPx : low <= lastDolPx)
+bool newDol = not na(dolPx) and dolPx != lastDolPx and not dolHit
+lastDolPx  := dolPx
+lastDolDir := biasDir
+
+// ════════════════════════════════════════════════════════════════════════════
+// DRAWING — rebuilt on the last bar only
+// ════════════════════════════════════════════════════════════════════════════
+var line[]  lns = array.new<line>()
+var label[] lbs = array.new<label>()
+
+drawLevel(Liq l, bool isDol) =>
+    color  c   = isDol ? dolC : l.isHigh ? bslC : sslC
+    float  pot = potOf(l.price)
+    line   ln  = line.new(l.bar, l.price, bar_index + lineExt, l.price, color = c, width = isDol ? 2 : 1,
+         style = l.major ? line.style_solid : line.style_dashed)
+    string txt = (isDol ? "DOL · " : "") + l.name + "  " + str.tostring(l.price, format.mintick) +
+         (na(pot) ? "" : "  ·  PoT " + str.tostring(pot * 100, "#") + "%")
+    label  lb  = label.new(bar_index + lineExt, l.price, txt, style = label.style_label_left,
+         color = color.new(color.black, 100), textcolor = c, size = size.small)
+    [ln, lb]
+
+if barstate.islast
+    for x in lns
+        line.delete(x)
+    array.clear(lns)
+    for x in lbs
+        label.delete(x)
+    array.clear(lbs)
+
+    // nearest levels above and below
+    int nA = math.min(perSide, array.size(idxA))
+    if nA > 0
+        for k = 0 to nA - 1
+            Liq l = array.get(above, array.get(idxA, k))
+            [ln, lb] = drawLevel(l, not na(dol) and l.price == dol.price and l.name == dol.name)
+            array.push(lns, ln)
+            array.push(lbs, lb)
+    int nB = math.min(perSide, array.size(idxB))
+    if nB > 0
+        for k = 0 to nB - 1
+            Liq l = array.get(below, array.get(idxB, k))
+            [ln, lb] = drawLevel(l, not na(dol) and l.price == dol.price and l.name == dol.name)
+            array.push(lns, ln)
+            array.push(lbs, lb)
+
+    // DOL beyond the shown set still gets drawn
+    if not na(dol)
+        bool shown = false
+        for lb in lbs
+            if label.get_y(lb) == dol.price
+                shown := true
+        if not shown
+            [ln, lb] = drawLevel(dol, true)
+            array.push(lns, ln)
+            array.push(lbs, lb)
+        // dotted path from price to the DOL
+        array.push(lns, line.new(bar_index, close, bar_index + lineExt, dol.price, color = color.new(dolC, 30), style = line.style_dotted, width = 1))
+
+    // recently swept majors, faded
+    if showSwept
+        for l in majors
+            if not na(l)
+                if l.swept and bar_index - l.sweptBar <= sweptKeep
+                    color fc = color.new(l.isHigh ? bslC : sslC, 65)
+                    array.push(lns, line.new(l.bar, l.price, l.sweptBar, l.price, color = fc, style = line.style_dotted))
+                    array.push(lbs, label.new(l.sweptBar, l.price, l.name + " ✓", style = l.isHigh ? label.style_label_down : label.style_label_up,
+                         color = color.new(color.black, 100), textcolor = fc, size = size.tiny))
+
+// ════════════════════════════════════════════════════════════════════════════
+// TABLE
+// ════════════════════════════════════════════════════════════════════════════
+tblPos(string s) =>
+    switch s
+        "Top right"   => position.top_right
+        "Top left"    => position.top_left
+        "Bottom left" => position.bottom_left
+        => position.bottom_right
+
+var table tbl = table.new(tblPos(tablePos), 2, 5, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
+
+if showTable and barstate.islast
+    color bc = biasDir == 1 ? sslC : bslC
+    table.cell(tbl, 0, 0, "Bias (" + biasTf + ")", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 0, biasTxt, text_color = bc, text_size = size.small)
+    table.cell(tbl, 0, 1, "DOL", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 1, na(dol) ? "none" : dol.name + "  " + str.tostring(dol.price, format.mintick), text_color = dolC, text_size = size.small)
+    table.cell(tbl, 0, 2, "Distance", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 2, na(dol) ? "—" : str.tostring(math.abs(dol.price - close), format.mintick) + " pts", text_color = color.white, text_size = size.small)
+    table.cell(tbl, 0, 3, "PoT", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 3, na(dolPot) ? "—" : str.tostring(dolPot * 100, "#") + "%", text_color = color.white, text_size = size.small)
+    table.cell(tbl, 0, 4, "Horizon", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 4, str.tostring(math.round(horizon)) + " bars", text_color = color.white, text_size = size.small)
+
+// ════════════════════════════════════════════════════════════════════════════
+// ALERTS — use "Once Per Bar Close" for confirmed signals
+// ════════════════════════════════════════════════════════════════════════════
+alertcondition(dolHit, "DOL reached",  "{{ticker}}: price reached the draw on liquidity at {{close}}")
+alertcondition(newDol, "New DOL",      "{{ticker}}: new draw on liquidity target")

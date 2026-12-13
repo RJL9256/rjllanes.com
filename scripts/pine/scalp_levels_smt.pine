@@ -1,0 +1,459 @@
+//@version=6
+indicator("NQ Scalp Levels + SMT", shorttitle = "Scalp Levels", overlay = true, max_lines_count = 200, max_labels_count = 200, max_boxes_count = 500)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Built for 15s – 5m NQ scalping. Everything here is computed from the chart's
+// own bars, so it works on seconds and minute charts:
+//   • 00:00 and 03:00 New York opens
+//   • PDH / PDL / PWH / PWL
+//   • Today's volume profile: developing POC, value area, LVNs; previous-day POC;
+//     developing week POC
+//   • Manual options levels (call wall / put wall / gamma flip) — Pine can't read
+//     options data, so these are typed in each day
+//   • SMT divergence vs ES (and optionally YM) on swing highs and lows
+//   • Levels table sorted by distance, plus a session / bias table
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── INPUTS ──────────────────────────────────────────────────────────────────
+const string G_O = "Session opens"
+showMid   = input.bool(true, "Midnight open (00:00)", group = G_O)
+showThree = input.bool(true, "London open (03:00)", group = G_O)
+openTz    = input.string("America/New_York", "Time zone", group = G_O)
+openC     = input.color(#F23645, "Color", group = G_O)
+
+const string G_L = "Key levels"
+showPD    = input.bool(true, "Previous day high / low", group = G_L)
+showPW    = input.bool(true, "Previous week high / low", group = G_L)
+showDPoc  = input.bool(true, "Day POC (developing)", group = G_L)
+showPdPoc = input.bool(true, "Previous day POC", group = G_L)
+showWPoc  = input.bool(true, "Week POC (developing)", group = G_L)
+showLvn   = input.bool(true, "Day LVNs (low-volume nodes)", group = G_L)
+lvnCount  = input.int(2, "LVNs to show", minval = 1, maxval = 5, group = G_L)
+lvnPct    = input.float(35, "LVN max volume (% of POC)", minval = 5, maxval = 90, group = G_L)
+lvlC      = input.color(color.new(color.gray, 10), "Level color", group = G_L)
+lineExt   = input.int(20, "Extend lines past last bar (bars)", minval = 0, maxval = 200, group = G_L)
+
+const string G_M = "Manual levels (options data)"
+callWall  = input.float(0.0, "Call wall", group = G_M, tooltip = "Gamma levels come from options data that Pine can't access. Type today's levels in (0 = not set).")
+putWall   = input.float(0.0, "Put wall", group = G_M)
+gammaFlip = input.float(0.0, "Gamma flip / HVL", group = G_M)
+warnUnset = input.bool(true, "Show 'levels not set' warning", group = G_M)
+manC      = input.color(#2962FF, "Color", group = G_M)
+
+const string G_S = "SMT divergence"
+showSmt  = input.bool(true, "Show SMT", group = G_S)
+smtSym1  = input.symbol("CME_MINI:ES1!", "Compare with", group = G_S)
+useSym2  = input.bool(false, "Also compare with", inline = "s2", group = G_S)
+smtSym2  = input.symbol("CBOT_MINI:YM1!", "", inline = "s2", group = G_S)
+pivLen   = input.int(5, "Swing length (bars each side)", minval = 2, group = G_S, tooltip = "5 works on 15s–1m. Use 3 on 5m.")
+smtMax   = input.int(20, "Max SMT drawings kept", minval = 2, maxval = 60, group = G_S)
+smtBearC = input.color(#F23645, "Bearish", inline = "sc", group = G_S)
+smtBullC = input.color(#5B9CF6, "", inline = "sc", group = G_S)
+
+const string G_V = "Volume profile (today)"
+showVP   = input.bool(true, "Show profile", group = G_V)
+rowTicks = input.int(8, "Row size (ticks)", minval = 1, group = G_V, tooltip = "NQ: 8 ticks = 2 points.")
+vaPct    = input.int(70, "Value area %", minval = 10, maxval = 95, group = G_V)
+vpWidth  = input.int(40, "Width (bars)", minval = 5, maxval = 200, group = G_V)
+vpOffset = input.int(25, "Gap from last bar (bars)", minval = 0, maxval = 200, group = G_V)
+vpC      = input.color(color.new(color.gray, 60), "Rows", inline = "vc", group = G_V)
+vpVaC    = input.color(color.new(#5B9CF6, 50), "", inline = "vc", group = G_V)
+vpPocC   = input.color(color.new(#FFD600, 20), "", inline = "vc", group = G_V)
+
+const string G_T = "Tables"
+showLvlTbl = input.bool(true, "Levels table (nearest first)", group = G_T)
+nLevels    = input.int(6, "Levels listed", minval = 3, maxval = 12, group = G_T)
+showSesTbl = input.bool(true, "Session / bias table", group = G_T)
+
+// ════════════════════════════════════════════════════════════════════════════
+// BASICS
+// ════════════════════════════════════════════════════════════════════════════
+bool  intraD  = timeframe.in_seconds() < 86400
+float row     = rowTicks * syminfo.mintick
+bool  newDay  = timeframe.change("D")
+bool  newWeek = timeframe.change("W")
+
+var int dayStart  = na
+var int weekStart = na
+if newDay or na(dayStart)
+    dayStart := bar_index
+if newWeek or na(weekStart)
+    weekStart := bar_index
+
+fmtD(float d) => (d >= 0 ? "+" : "") + str.tostring(d, "0.0")
+
+// ════════════════════════════════════════════════════════════════════════════
+// SESSION OPENS (00:00 and 03:00 New York)
+// ════════════════════════════════════════════════════════════════════════════
+bool atMid   = intraD and hour(time, openTz) == 0 and minute(time, openTz) == 0 and second(time, openTz) == 0
+bool atThree = intraD and hour(time, openTz) == 3 and minute(time, openTz) == 0 and second(time, openTz) == 0
+var float midOpen   = na
+var int   midBar    = na
+var float threeOpen = na
+var int   threeBar  = na
+if atMid
+    midOpen   := open
+    midBar    := bar_index
+    threeOpen := na
+if atThree
+    threeOpen := open
+    threeBar  := bar_index
+
+// ════════════════════════════════════════════════════════════════════════════
+// PREVIOUS DAY / WEEK
+// ════════════════════════════════════════════════════════════════════════════
+[pdH, pdL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwH, pwL] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+// ════════════════════════════════════════════════════════════════════════════
+// VOLUME PROFILES (today and this week), built bar by bar from chart data
+// ════════════════════════════════════════════════════════════════════════════
+addBar(map<int, float> m, float pv, int pk) =>
+    float pvOut = pv
+    int   pkOut = pk
+    int   k0 = int(math.floor(low / row))
+    int   k1 = int(math.floor(high / row))
+    int   n  = math.max(1, math.min(k1 - k0 + 1, 400))
+    float v  = nz(volume) / n
+    for i = 0 to n - 1
+        int   k  = k0 + i
+        float nv = nz(m.get(k)) + v
+        m.put(k, nv)
+        if nv > pvOut
+            pvOut := nv
+            pkOut := k
+    [pvOut, pkOut]
+
+var map<int, float> dMap = map.new<int, float>()
+var map<int, float> wMap = map.new<int, float>()
+var float dPv   = 0.0
+var int   dPk   = na
+var float wPv   = 0.0
+var int   wPk   = na
+var float pdPoc = na
+
+if newDay
+    if not na(dPk)
+        pdPoc := (dPk + 0.5) * row
+    dMap.clear()
+    dPv := 0.0
+    dPk := na
+if newWeek
+    wMap.clear()
+    wPv := 0.0
+    wPk := na
+
+// confirmed bars only, so realtime ticks don't double-count
+if intraD and barstate.isconfirmed
+    [a1, b1] = addBar(dMap, dPv, dPk)
+    dPv := a1
+    dPk := b1
+    [a2, b2] = addBar(wMap, wPv, wPk)
+    wPv := a2
+    wPk := b2
+
+float dPoc = na(dPk) ? na : (dPk + 0.5) * row
+float wPoc = na(wPk) ? na : (wPk + 0.5) * row
+
+// ════════════════════════════════════════════════════════════════════════════
+// SMT DIVERGENCE
+// ════════════════════════════════════════════════════════════════════════════
+type Swing
+    float p
+    float ref
+    int   bar
+
+[s1H, s1L] = request.security(smtSym1, timeframe.period, [high, low], ignore_invalid_symbol = true)
+[s2H, s2L] = request.security(smtSym2, timeframe.period, [high, low], ignore_invalid_symbol = true)
+// reference market's extreme over the same window that defines the NQ swing
+float s1Hw = ta.highest(s1H, 2 * pivLen + 1)
+float s1Lw = ta.lowest(s1L, 2 * pivLen + 1)
+float s2Hw = ta.highest(s2H, 2 * pivLen + 1)
+float s2Lw = ta.lowest(s2L, 2 * pivLen + 1)
+
+float ph = ta.pivothigh(high, pivLen, pivLen)
+float pl = ta.pivotlow(low, pivLen, pivLen)
+
+string n1 = array.last(str.split(smtSym1, ":"))
+string n2 = array.last(str.split(smtSym2, ":"))
+
+var Swing h1 = na
+var Swing l1 = na
+var Swing h2 = na
+var Swing l2 = na
+var line[]  smtLines = array.new<line>()
+var label[] smtLbls  = array.new<label>()
+var int smtCount   = 0
+var int lastSmtDir = 0
+
+// returns -1 bearish SMT, +1 bullish SMT, 0 none — and draws it
+checkSmt(Swing prev, float p, float ref, int pbar, bool isHigh, string name, line[] ls, label[] lb) =>
+    int dir = 0
+    if not na(prev) and not na(ref) and not na(prev.ref)
+        if isHigh and ((p > prev.p and ref < prev.ref) or (p < prev.p and ref > prev.ref))
+            dir := -1
+        if not isHigh and ((p < prev.p and ref > prev.ref) or (p > prev.p and ref < prev.ref))
+            dir := 1
+    if dir != 0 and showSmt
+        color c = dir == -1 ? smtBearC : smtBullC
+        array.push(ls, line.new(prev.bar, prev.p, pbar, p, color = c, width = 1))
+        array.push(lb, label.new(pbar, p, "SMT - " + name, style = isHigh ? label.style_label_down : label.style_label_up,
+             color = color.new(color.black, 100), textcolor = c, size = size.small))
+        if array.size(ls) > smtMax
+            line.delete(array.shift(ls))
+        if array.size(lb) > smtMax
+            label.delete(array.shift(lb))
+    dir
+
+if not na(ph)
+    int pb = bar_index - pivLen
+    int d1 = checkSmt(h1, ph, s1Hw, pb, true, n1, smtLines, smtLbls)
+    int d2 = useSym2 ? checkSmt(h2, ph, s2Hw, pb, true, n2, smtLines, smtLbls) : 0
+    h1 := Swing.new(ph, s1Hw, pb)
+    h2 := Swing.new(ph, s2Hw, pb)
+    if d1 != 0 or d2 != 0
+        smtCount   += 1
+        lastSmtDir := -1
+if not na(pl)
+    int pb = bar_index - pivLen
+    int d1 = checkSmt(l1, pl, s1Lw, pb, false, n1, smtLines, smtLbls)
+    int d2 = useSym2 ? checkSmt(l2, pl, s2Lw, pb, false, n2, smtLines, smtLbls) : 0
+    l1 := Swing.new(pl, s1Lw, pb)
+    l2 := Swing.new(pl, s2Lw, pb)
+    if d1 != 0 or d2 != 0
+        smtCount   += 1
+        lastSmtDir := 1
+
+bool bearSmtNow = not na(ph) and lastSmtDir == -1 and smtCount > nz(smtCount[1])
+bool bullSmtNow = not na(pl) and lastSmtDir == 1 and smtCount > nz(smtCount[1])
+
+// ════════════════════════════════════════════════════════════════════════════
+// SESSIONS (New York time): Asia 18:00–02:00 · London 02:00–08:00 · NY 08:00–17:00
+// ════════════════════════════════════════════════════════════════════════════
+int    nyH     = hour(time, openTz)
+string sesName = nyH >= 18 or nyH < 2 ? "ASIA" : nyH < 8 ? "LONDON" : nyH < 17 ? "NEW YORK" : "CLOSED"
+var float sesHi = na
+var float sesLo = na
+var array<float> asiaR = array.new<float>()
+var array<float> lonR  = array.new<float>()
+var array<float> nyR   = array.new<float>()
+
+pushRange(array<float> a, float r) =>
+    array.push(a, r)
+    if array.size(a) > 10
+        array.shift(a)
+
+if intraD and sesName != sesName[1]
+    string prevS = sesName[1]
+    if not na(sesHi)
+        float r = sesHi - sesLo
+        if prevS == "ASIA"
+            pushRange(asiaR, r)
+        else if prevS == "LONDON"
+            pushRange(lonR, r)
+        else if prevS == "NEW YORK"
+            pushRange(nyR, r)
+    sesHi    := high
+    sesLo    := low
+    smtCount := 0
+else
+    sesHi := math.max(nz(sesHi, high), high)
+    sesLo := math.min(nz(sesLo, low), low)
+
+array<float> curR = sesName == "ASIA" ? asiaR : sesName == "LONDON" ? lonR : nyR
+float avgR = array.size(curR) > 0 ? array.avg(curR) : na
+
+// Bias: price vs 00:00 open, day POC, previous-day POC, and the latest SMT
+int votes = 0
+int total = 0
+if not na(midOpen)
+    total += 1
+    votes += close > midOpen ? 1 : -1
+if not na(dPoc)
+    total += 1
+    votes += close > dPoc ? 1 : -1
+if not na(pdPoc)
+    total += 1
+    votes += close > pdPoc ? 1 : -1
+if lastSmtDir != 0
+    total += 1
+    votes += lastSmtDir
+string biasTxt = votes > 0 ? "BULLISH" : votes < 0 ? "BEARISH" : "NEUTRAL"
+float  biasPct = total > 0 ? math.abs(votes) / total * 100 : 0
+
+// ════════════════════════════════════════════════════════════════════════════
+// DRAWING — rebuilt on the last bar
+// ════════════════════════════════════════════════════════════════════════════
+type Lvl
+    string name
+    float  price
+    int    bar
+    color  c
+    bool   dashed
+
+var line[]  lvLines = array.new<line>()
+var label[] lvLbls  = array.new<label>()
+var box[]   vpBoxes = array.new<box>()
+var table   lvlTbl  = table.new(position.top_right, 3, 13, bgcolor = color.new(#131722, 15), border_width = 0)
+var table   sesTbl  = table.new(position.bottom_left, 2, 6, bgcolor = color.new(#131722, 15), border_width = 0)
+
+if barstate.islast and intraD
+    for x in lvLines
+        line.delete(x)
+    array.clear(lvLines)
+    for x in lvLbls
+        label.delete(x)
+    array.clear(lvLbls)
+    for x in vpBoxes
+        box.delete(x)
+    array.clear(vpBoxes)
+
+    // ── profile rows for today (sorted low → high) ──
+    array<int>   ks = dMap.keys()
+    array.sort(ks)
+    int nRows = array.size(ks)
+    array<float> vs = array.new<float>()
+    for k in ks
+        array.push(vs, nz(dMap.get(k)))
+
+    // ── LVNs: smoothed local minima well below the POC ──
+    array<float> lvnPx = array.new<float>()
+    if showLvn and nRows >= 7
+        array<float> sm = array.new<float>()
+        for i = 0 to nRows - 1
+            float a = array.get(vs, math.max(0, i - 1))
+            float b = array.get(vs, i)
+            float c = array.get(vs, math.min(nRows - 1, i + 1))
+            array.push(sm, (a + b + c) / 3)
+        array<int>   candI = array.new<int>()
+        array<float> candV = array.new<float>()
+        for i = 2 to nRows - 3
+            float s = array.get(sm, i)
+            if s < array.get(sm, i - 1) and s < array.get(sm, i + 1) and array.get(vs, i) < lvnPct / 100 * dPv
+                array.push(candI, i)
+                array.push(candV, s)
+        array<int> lvnOrd = array.sort_indices(candV, order.ascending)
+        array<int> picked = array.new<int>()
+        for o in lvnOrd
+            int ci = array.get(candI, o)
+            bool farEnough = true
+            for pi in picked
+                if math.abs(pi - ci) < 4
+                    farEnough := false
+            if farEnough and array.size(picked) < lvnCount
+                array.push(picked, ci)
+        for pi in picked
+            array.push(lvnPx, (array.get(ks, pi) + 0.5) * row)
+
+    // ── collect levels ──
+    array<Lvl> lv = array.new<Lvl>()
+    if showMid and not na(midOpen)
+        array.push(lv, Lvl.new("00:00", midOpen, midBar, openC, false))
+    if showThree and not na(threeOpen)
+        array.push(lv, Lvl.new("03:00", threeOpen, threeBar, openC, false))
+    if showPD and not na(pdH)
+        array.push(lv, Lvl.new("PDH", pdH, dayStart, lvlC, false))
+        array.push(lv, Lvl.new("PDL", pdL, dayStart, lvlC, false))
+    if showPW and not na(pwH)
+        array.push(lv, Lvl.new("PWH", pwH, weekStart, lvlC, false))
+        array.push(lv, Lvl.new("PWL", pwL, weekStart, lvlC, false))
+    if showDPoc and not na(dPoc)
+        array.push(lv, Lvl.new("D POC ∗", dPoc, dayStart, lvlC, false))
+    if showPdPoc and not na(pdPoc)
+        array.push(lv, Lvl.new("PD POC ∗", pdPoc, dayStart, lvlC, false))
+    if showWPoc and not na(wPoc)
+        array.push(lv, Lvl.new("W POC ∗", wPoc, weekStart, lvlC, false))
+    for p in lvnPx
+        array.push(lv, Lvl.new("D LVN ∗", p, dayStart, lvlC, true))
+    if callWall > 0
+        array.push(lv, Lvl.new("CALL WALL", callWall, dayStart, manC, false))
+    if putWall > 0
+        array.push(lv, Lvl.new("PUT WALL", putWall, dayStart, manC, false))
+    if gammaFlip > 0
+        array.push(lv, Lvl.new("GAMMA FLIP", gammaFlip, dayStart, manC, true))
+
+    // ── draw level lines ──
+    for l in lv
+        array.push(lvLines, line.new(l.bar, l.price, bar_index + lineExt, l.price, color = l.c, width = 1,
+             style = l.dashed ? line.style_dashed : line.style_solid))
+        array.push(lvLbls, label.new(bar_index + 2, l.price, l.name + "   " + str.tostring(l.price, format.mintick),
+             style = label.style_label_left, color = color.new(color.black, 100), textcolor = l.c, size = size.small))
+
+    if warnUnset and callWall == 0 and putWall == 0 and gammaFlip == 0
+        array.push(lvLbls, label.new(bar_index + 3, close, "LEVELS NOT SET FOR TODAY", style = label.style_label_left,
+             color = color.new(#F23645, 15), textcolor = color.white, size = size.small))
+
+    // ── volume profile on the right ──
+    if showVP and nRows > 0
+        int   grp   = math.max(1, int(math.ceil(nRows / 120.0)))
+        int   pocI  = array.indexof(ks, dPk)
+        // value area: expand from the POC toward the heavier side
+        float totV  = array.sum(vs)
+        int   vaLo  = pocI
+        int   vaHi  = pocI
+        float vaV   = pocI >= 0 ? array.get(vs, pocI) : 0.0
+        while pocI >= 0 and vaV < totV * vaPct / 100 and (vaLo > 0 or vaHi < nRows - 1)
+            float up = vaHi < nRows - 1 ? array.get(vs, vaHi + 1) : -1.0
+            float dn = vaLo > 0 ? array.get(vs, vaLo - 1) : -1.0
+            if up >= dn
+                vaHi += 1
+                vaV  += up
+            else
+                vaLo -= 1
+                vaV  += dn
+        int xR = bar_index + vpOffset + vpWidth
+        int i  = 0
+        while i < nRows
+            int   j  = math.min(nRows - 1, i + grp - 1)
+            float gv = 0.0
+            for q = i to j
+                gv += array.get(vs, q)
+            float w   = dPv > 0 ? gv / (dPv * grp) : 0
+            int   xL  = xR - math.max(1, int(math.round(vpWidth * math.min(1.0, w))))
+            bool  isP = pocI >= i and pocI <= j
+            bool  inV = j >= vaLo and i <= vaHi
+            color bc  = isP ? vpPocC : inV ? vpVaC : vpC
+            array.push(vpBoxes, box.new(xL, (array.get(ks, j) + 1) * row, xR, array.get(ks, i) * row,
+                 border_color = color.new(color.black, 100), bgcolor = bc))
+            i += grp
+
+    // ── levels table: nearest first ──
+    if showLvlTbl
+        array<float> dist = array.new<float>()
+        for l in lv
+            array.push(dist, math.abs(l.price - close))
+        array<int> ord = array.sort_indices(dist, order.ascending)
+        table.clear(lvlTbl, 0, 0, 2, 12)
+        table.cell(lvlTbl, 0, 0, "LEVEL", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(lvlTbl, 1, 0, "PRICE", text_color = color.gray, text_size = size.tiny)
+        table.cell(lvlTbl, 2, 0, "DIST",  text_color = color.gray, text_size = size.tiny)
+        int shown = math.min(nLevels, array.size(ord))
+        if shown > 0
+            for r = 0 to shown - 1
+                Lvl   l = array.get(lv, array.get(ord, r))
+                float d = l.price - close
+                table.cell(lvlTbl, 0, r + 1, l.name, text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+                table.cell(lvlTbl, 1, r + 1, str.tostring(l.price, format.mintick), text_color = color.silver, text_size = size.tiny)
+                table.cell(lvlTbl, 2, r + 1, fmtD(d), text_color = d >= 0 ? #089981 : #F23645, text_size = size.tiny)
+
+    // ── session / bias table ──
+    if showSesTbl
+        bool lvSet = callWall > 0 or putWall > 0 or gammaFlip > 0
+        table.cell(sesTbl, 0, 0, "BIAS", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(sesTbl, 1, 0, biasTxt + "  " + str.tostring(biasPct, "0") + "%", text_color = votes > 0 ? #089981 : votes < 0 ? #F23645 : color.silver, text_size = size.tiny)
+        table.cell(sesTbl, 0, 1, "SESSION", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(sesTbl, 1, 1, sesName, text_color = color.silver, text_size = size.tiny)
+        table.cell(sesTbl, 0, 2, "SMT", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(sesTbl, 1, 2, str.tostring(smtCount) + (lastSmtDir == -1 ? "  last ▼" : lastSmtDir == 1 ? "  last ▲" : ""), text_color = color.silver, text_size = size.tiny)
+        table.cell(sesTbl, 0, 3, "RANGE", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(sesTbl, 1, 3, str.tostring(sesHi - sesLo, "0") + " / avg " + (na(avgR) ? "—" : str.tostring(avgR, "0")), text_color = color.silver, text_size = size.tiny)
+        table.cell(sesTbl, 0, 4, "LEVELS", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(sesTbl, 1, 4, str.tostring(array.size(lv)), text_color = color.silver, text_size = size.tiny)
+        table.cell(sesTbl, 0, 5, "OPTIONS SET", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(sesTbl, 1, 5, lvSet ? "YES" : "NO", text_color = lvSet ? #089981 : #F23645, text_size = size.tiny)
+
+// ════════════════════════════════════════════════════════════════════════════
+// ALERTS
+// ════════════════════════════════════════════════════════════════════════════
+alertcondition(bearSmtNow, "Bearish SMT", "{{ticker}}: bearish SMT divergence at {{close}}")
+alertcondition(bullSmtNow, "Bullish SMT", "{{ticker}}: bullish SMT divergence at {{close}}")

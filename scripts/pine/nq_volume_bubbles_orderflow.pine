@@ -1,0 +1,410 @@
+//@version=6
+indicator("NQ Volume Bubbles + Order Flow", shorttitle = "NQ Flow", overlay = true, max_labels_count = 500, max_boxes_count = 100)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Uses Pine v6 request.footprint() — real aggressive buy/sell volume per price
+// row. Needs a Premium/Ultimate plan and a symbol with real volume (NQ1!, MNQ1!).
+// Big imbalance levels can be built from a higher timeframe (default 4H) and
+// shown on every lower timeframe: the script rebuilds each higher-timeframe
+// footprint from the chart's own bars and applies the same filters.
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── INPUTS: FOOTPRINT ───────────────────────────────────────────────────────
+const string G_FP = "Footprint"
+rowMode     = input.string("Auto", "Row size", options = ["Auto", "Manual"], group = G_FP,
+     tooltip = "Auto scales row height with the timeframe (NQ ticks): ≤15m 4 · ≤1h 8 · ≤4h 20 · D+ 40.")
+manualTicks = input.int(4, "Manual ticks per row", minval = 1, group = G_FP)
+vaPct       = input.int(70, "Value area %", minval = 1, maxval = 100, group = G_FP)
+imbPct      = input.int(200, "Imbalance threshold %", minval = 100, group = G_FP, tooltip = "200 = buy volume must be 2× the sell volume one row below (and vice versa).")
+
+// ── INPUTS: VOLUME BUBBLES ──────────────────────────────────────────────────
+const string G_BUB = "Volume Bubbles"
+showBub   = input.bool(true, "Show volume bubbles", group = G_BUB)
+bubLen    = input.int(50, "Volume average length", minval = 5, group = G_BUB)
+bubZ      = input.float(2.0, "Min z-score for a bubble", minval = 0.5, step = 0.25, group = G_BUB, tooltip = "How many standard deviations above average volume a bar needs. Bubbles get bigger every +1σ above this.")
+bubPlace  = input.string("POC", "Bubble position", options = ["POC", "Close", "HLC3"], group = G_BUB, tooltip = "POC = the price inside the bar where the most volume traded.")
+bubMax    = input.int(60, "Max bubbles kept", minval = 10, maxval = 400, group = G_BUB)
+bullC     = input.color(#26A69A, "Buyers", inline = "bc", group = G_BUB)
+bearC     = input.color(#EF5350, "", inline = "bc", group = G_BUB)
+bubTransp = input.int(35, "", minval = 0, maxval = 90, inline = "bc", group = G_BUB)
+
+// ── INPUTS: IMBALANCE ZONES ─────────────────────────────────────────────────
+const string G_Z = "Imbalance Zones (big levels only)"
+showStack    = input.bool(true, "Show stacked imbalance zones", group = G_Z)
+zoneSource   = input.string("Higher timeframe", "Zone source", options = ["Higher timeframe", "Chart timeframe", "Both"], group = G_Z,
+     tooltip = "Higher timeframe: show the big levels from the timeframe below on every chart. On charts at or above that timeframe, the chart's own zones are used.")
+htfTf        = input.timeframe("240", "Higher timeframe", group = G_Z)
+stackN       = input.int(3, "Min stacked rows", minval = 2, group = G_Z)
+zoneMinShare = input.float(0, "Min % of bar volume inside the stack", minval = 0, maxval = 100, step = 5, group = G_Z,
+     tooltip = "Quality floor. Zones that pass are then ranked by strength and only the strongest are shown.")
+zoneMinZ     = input.float(0.0, "Min bar volume z-score", step = 0.25, group = G_Z, tooltip = "0 = the bar needs at least average volume to create a zone.")
+removeMitig  = input.bool(true, "Remove zone once price closes through it", group = G_Z, tooltip = "Higher-timeframe zones are removed on a higher-timeframe close through them.")
+zoneMaxAge   = input.int(150, "Remove zones older than (bars of their timeframe)", minval = 10, group = G_Z)
+zoneMaxDist  = input.float(8, "Remove zones farther than (× ATR of their timeframe)", minval = 1, step = 1, group = G_Z, tooltip = "Hides old zones far from current price so they don't squash the chart.")
+zoneMax      = input.int(6, "Show strongest N zones", minval = 1, maxval = 50, group = G_Z, tooltip = "Strength = volume inside the stack ÷ average bar volume. When more zones qualify, the weakest are dropped.")
+zonePad      = input.int(10, "Extend past current bar (bars)", minval = 0, maxval = 100, group = G_Z)
+
+// ── INPUTS: OTHER ORDER FLOW ────────────────────────────────────────────────
+const string G_OF = "Order Flow"
+showPoc      = input.bool(false, "Mark each bar's POC", group = G_OF)
+pocC         = input.color(color.new(color.yellow, 20), "POC color", group = G_OF)
+showDeltaTxt = input.bool(false, "Delta number under each bar", group = G_OF)
+deltaTxtMax  = input.int(100, "Max delta labels kept", minval = 10, maxval = 300, group = G_OF)
+colorBars    = input.bool(false, "Color candles by delta", group = G_OF)
+showTable    = input.bool(true, "Show order-flow table", group = G_OF)
+tablePos     = input.string("Top right", "Table position", options = ["Top right", "Bottom right", "Top left", "Bottom left"], group = G_OF)
+
+// ════════════════════════════════════════════════════════════════════════════
+// ROW SIZES AND DATA
+// ════════════════════════════════════════════════════════════════════════════
+tfLabel(int s) =>
+    s >= 86400 ? str.tostring(math.round(s / 86400)) + "D" : s >= 3600 ? str.tostring(math.round(s / 3600)) + "H" : str.tostring(math.round(s / 60)) + "m"
+
+// Row sizes must be "simple" values for request.footprint()
+simple int  chartSec    = timeframe.in_seconds()
+simple int  htfSec      = timeframe.in_seconds(htfTf)
+simple bool useHtf      = zoneSource != "Chart timeframe" and htfSec > chartSec
+simple int  autoChart   = chartSec <= 900 ? 4 : chartSec <= 3600 ? 8 : chartSec <= 14400 ? 20 : 40
+simple int  htfTicks    = htfSec <= 900 ? 4 : htfSec <= 3600 ? 8 : htfSec <= 14400 ? 20 : 40
+simple int  chartTicks  = rowMode == "Auto" ? autoChart : manualTicks
+// Chart rows must nest exactly inside higher-timeframe rows; fall back to 1-point rows if they don't
+simple int  ticksPerRow = useHtf and htfTicks % chartTicks != 0 ? 4 : chartTicks
+
+footprint fp = request.footprint(ticksPerRow, vaPct, imbPct)
+bool hasFp = not na(fp)
+
+float buyVol   = hasFp ? fp.buy_volume()  : na
+float sellVol  = hasFp ? fp.sell_volume() : na
+float barDelta = hasFp ? fp.delta()       : na
+float vol      = hasFp ? buyVol + sellVol : volume      // fallback: regular volume
+
+float pocPx = na
+if hasFp
+    volume_row pocRow = fp.poc()
+    if not na(pocRow)
+        pocPx := (pocRow.up_price() + pocRow.down_price()) / 2
+
+// Direction: real delta when available, otherwise candle direction
+bool buyersWon = na(barDelta) ? close >= open : barDelta >= 0
+
+// Volume z-score
+float volAvg = ta.sma(vol, bubLen)
+float volSd  = ta.stdev(vol, bubLen)
+float z      = volSd > 0 ? (vol - volAvg) / volSd : 0.0
+
+// Session cumulative delta (resets each trading day / Globex session)
+var float cvd = 0.0
+if timeframe.change("D")
+    cvd := 0.0
+cvd += nz(barDelta)
+
+// Higher-timeframe references (last COMPLETED higher-timeframe bar — no repainting)
+float htfClose = request.security(syminfo.tickerid, htfTf, close[1], lookahead = barmerge.lookahead_on)
+float htfAtr   = request.security(syminfo.tickerid, htfTf, ta.atr(14)[1], lookahead = barmerge.lookahead_on)
+float atr      = ta.atr(14)
+
+// ════════════════════════════════════════════════════════════════════════════
+// VOLUME BUBBLES — drawn once the bar closes so they don't flicker live
+// ════════════════════════════════════════════════════════════════════════════
+var label[] bubbles = array.new<label>()
+bool bigBubble = false
+
+bubbleSize(float zz) =>
+    zz >= bubZ + 3 ? size.huge : zz >= bubZ + 2 ? size.large : zz >= bubZ + 1 ? size.normal : size.small
+
+if showBub and barstate.isconfirmed and z >= bubZ
+    float y = bubPlace == "POC" and not na(pocPx) ? pocPx : bubPlace == "HLC3" ? hlc3 : close
+    color c = buyersWon ? bullC : bearC
+    string tip = "Volume: " + str.tostring(vol, format.volume) + "  (" + str.tostring(z, "#.#") + "σ)" +
+         (na(barDelta) ? "" : "\nDelta: " + str.tostring(barDelta, format.volume) + "\nBuy: " + str.tostring(buyVol, format.volume) + "  Sell: " + str.tostring(sellVol, format.volume)) +
+         (na(pocPx) ? "" : "\nPOC: " + str.tostring(pocPx, format.mintick))
+    array.push(bubbles, label.new(bar_index, y, "", style = label.style_circle, color = color.new(c, bubTransp), size = bubbleSize(z), tooltip = tip))
+    if array.size(bubbles) > bubMax
+        label.delete(array.shift(bubbles))
+    bigBubble := z >= bubZ + 2
+
+// ════════════════════════════════════════════════════════════════════════════
+// ZONES — shared storage
+// ════════════════════════════════════════════════════════════════════════════
+type Zone
+    box   bx
+    bool  bull
+    bool  htf
+    int   maxAge
+    float score
+
+var array<Zone> zones = array.new<Zone>()
+bool stackedBuy  = false
+bool stackedSell = false
+
+addZone(array<Zone> zs, int left, float lo, float hi, bool bull, bool isHtf, int maxAge, string txt, float score) =>
+    color c = bull ? bullC : bearC
+    box b = box.new(left, hi, bar_index + zonePad, lo, border_color = color.new(c, 30), bgcolor = color.new(c, 80),
+         text = txt, text_size = size.tiny, text_color = color.new(c, 10), text_halign = text.align_right, text_valign = text.align_center)
+    array.push(zs, Zone.new(b, bull, isHtf, maxAge, score))
+    // over the limit → drop the weakest zone (by strength), not the oldest
+    if array.size(zs) > zoneMax
+        int   wi = 0
+        float ws = array.get(zs, 0).score
+        for j = 1 to array.size(zs) - 1
+            float sc = array.get(zs, j).score
+            if sc < ws
+                ws := sc
+                wi := j
+        Zone weak = array.remove(zs, wi)
+        weak.bx.delete()
+
+// Extend live zones; remove ones price closed through, that are too old, or too far away
+if array.size(zones) > 0
+    for i = array.size(zones) - 1 to 0
+        Zone zn = array.get(zones, i)
+        float zTop   = zn.bx.get_top()
+        float zBot   = zn.bx.get_bottom()
+        float refC   = zn.htf ? htfClose : close
+        float refAtr = zn.htf ? htfAtr : atr
+        bool broken = removeMitig and barstate.isconfirmed and not na(refC) and (zn.bull ? refC < zBot : refC > zTop)
+        bool stale  = bar_index - zn.bx.get_left() > zn.maxAge
+        bool far    = not na(refAtr) and math.abs((zTop + zBot) / 2 - close) > zoneMaxDist * refAtr
+        if broken or stale or far
+            zn.bx.delete()
+            array.remove(zones, i)
+        else
+            zn.bx.set_right(bar_index + zonePad)
+
+// ════════════════════════════════════════════════════════════════════════════
+// CHART-TIMEFRAME ZONES — heaviest buy/sell stack per bar, filtered to big ones
+// ════════════════════════════════════════════════════════════════════════════
+bool chartZonesOn = showStack and (zoneSource != "Higher timeframe" or not useHtf)
+
+if chartZonesOn and barstate.isconfirmed and hasFp and z >= zoneMinZ and volAvg > 0
+    array<volume_row> rows = fp.rows()          // ordered low → high
+    int n = array.size(rows)
+    if n > 0
+        int   bRun = 0
+        float bLo  = na
+        float bHi  = na
+        float bV   = 0.0
+        float bestBV = 0.0
+        float bestBLo = na
+        float bestBHi = na
+        int   sRun = 0
+        float sLo  = na
+        float sHi  = na
+        float sV   = 0.0
+        float bestSV = 0.0
+        float bestSLo = na
+        float bestSHi = na
+        for i = 0 to n - 1
+            volume_row r = array.get(rows, i)
+            if r.has_buy_imbalance()
+                if bRun == 0
+                    bLo := r.down_price()
+                    bV  := 0.0
+                bHi  := r.up_price()
+                bV   += r.total_volume()
+                bRun += 1
+            else
+                if bRun >= stackN and bV > bestBV
+                    bestBV  := bV
+                    bestBLo := bLo
+                    bestBHi := bHi
+                bRun := 0
+            if r.has_sell_imbalance()
+                if sRun == 0
+                    sLo := r.down_price()
+                    sV  := 0.0
+                sHi  := r.up_price()
+                sV   += r.total_volume()
+                sRun += 1
+            else
+                if sRun >= stackN and sV > bestSV
+                    bestSV  := sV
+                    bestSLo := sLo
+                    bestSHi := sHi
+                sRun := 0
+        if bRun >= stackN and bV > bestBV
+            bestBV  := bV
+            bestBLo := bLo
+            bestBHi := bHi
+        if sRun >= stackN and sV > bestSV
+            bestSV  := sV
+            bestSLo := sLo
+            bestSHi := sHi
+        if vol > 0
+            if bestBV > 0 and bestBV / vol * 100 >= zoneMinShare
+                addZone(zones, bar_index, bestBLo, bestBHi, true, false, zoneMaxAge, "", bestBV / volAvg)
+                stackedBuy := true
+            if bestSV > 0 and bestSV / vol * 100 >= zoneMinShare
+                addZone(zones, bar_index, bestSLo, bestSHi, false, false, zoneMaxAge, "", bestSV / volAvg)
+                stackedSell := true
+
+// ════════════════════════════════════════════════════════════════════════════
+// HIGHER-TIMEFRAME ZONES — rebuild each higher-timeframe footprint from the
+// chart's rows, then apply the same stack / volume filters when it closes
+// ════════════════════════════════════════════════════════════════════════════
+bool htfZonesOn = showStack and useHtf
+bool htfNew     = timeframe.change(htfTf)
+float hRow      = htfTicks * syminfo.mintick
+int  htfAgeBars = int(math.round(zoneMaxAge * htfSec / chartSec))
+string htfTxt   = tfLabel(htfSec)
+
+var map<int, float> hBuy  = map.new<int, float>()
+var map<int, float> hSell = map.new<int, float>()
+var float hVolAcc = 0.0
+var int   hStart  = na
+var array<float> hVolHist = array.new<float>()
+
+if htfZonesOn and barstate.isconfirmed
+    // a new higher-timeframe bar started → evaluate the one that just closed
+    if htfNew and not na(hStart) and hVolAcc > 0
+        float hz = 0.0
+        if array.size(hVolHist) >= 10
+            float sdV = array.stdev(hVolHist)
+            hz := sdV > 0 ? (hVolAcc - array.avg(hVolHist)) / sdV : 0.0
+        if array.size(hVolHist) >= 10 and hz >= zoneMinZ
+            array<int> ks = hBuy.keys()
+            array.sort(ks)
+            float ratio = imbPct / 100.0
+            int   prevK = na
+            int   bRun = 0
+            int   bS = na
+            int   bE = na
+            float bV = 0.0
+            float bestBV = 0.0
+            int   bestBS = na
+            int   bestBE = na
+            int   sRun = 0
+            int   sS = na
+            int   sE = na
+            float sV = 0.0
+            float bestSV = 0.0
+            int   bestSS = na
+            int   bestSE = na
+            for k in ks
+                float bq = nz(hBuy.get(k))
+                float sq = nz(hSell.get(k))
+                bool bImb  = bq > 0 and bq >= math.max(nz(hSell.get(k - 1)), 1.0) * ratio
+                bool sImb  = sq > 0 and sq >= math.max(nz(hBuy.get(k + 1)), 1.0) * ratio
+                bool contig = not na(prevK) and k == prevK + 1
+                // buy-side run
+                if bImb and (bRun == 0 or contig)
+                    if bRun == 0
+                        bS := k
+                        bV := 0.0
+                    bE  := k
+                    bV  += bq + sq
+                    bRun += 1
+                else
+                    if bRun >= stackN and bV > bestBV
+                        bestBV := bV
+                        bestBS := bS
+                        bestBE := bE
+                    if bImb
+                        bRun := 1
+                        bS   := k
+                        bE   := k
+                        bV   := bq + sq
+                    else
+                        bRun := 0
+                // sell-side run
+                if sImb and (sRun == 0 or contig)
+                    if sRun == 0
+                        sS := k
+                        sV := 0.0
+                    sE  := k
+                    sV  += bq + sq
+                    sRun += 1
+                else
+                    if sRun >= stackN and sV > bestSV
+                        bestSV := sV
+                        bestSS := sS
+                        bestSE := sE
+                    if sImb
+                        sRun := 1
+                        sS   := k
+                        sE   := k
+                        sV   := bq + sq
+                    else
+                        sRun := 0
+                prevK := k
+            if bRun >= stackN and bV > bestBV
+                bestBV := bV
+                bestBS := bS
+                bestBE := bE
+            if sRun >= stackN and sV > bestSV
+                bestSV := sV
+                bestSS := sS
+                bestSE := sE
+            if bestBV > 0 and bestBV / hVolAcc * 100 >= zoneMinShare
+                addZone(zones, hStart, bestBS * hRow, (bestBE + 1) * hRow, true, true, htfAgeBars, htfTxt, bestBV / array.avg(hVolHist))
+                stackedBuy := true
+            if bestSV > 0 and bestSV / hVolAcc * 100 >= zoneMinShare
+                addZone(zones, hStart, bestSS * hRow, (bestSE + 1) * hRow, false, true, htfAgeBars, htfTxt, bestSV / array.avg(hVolHist))
+                stackedSell := true
+        array.push(hVolHist, hVolAcc)
+        if array.size(hVolHist) > 50
+            array.shift(hVolHist)
+        hBuy.clear()
+        hSell.clear()
+        hVolAcc := 0.0
+    if htfNew or na(hStart)
+        hStart := bar_index
+    // add this chart bar's rows into the higher-timeframe footprint
+    if hasFp
+        for r in fp.rows()
+            int k = int(math.floor((r.up_price() + r.down_price()) / 2 / hRow))
+            hBuy.put(k, nz(hBuy.get(k)) + r.buy_volume())
+            hSell.put(k, nz(hSell.get(k)) + r.sell_volume())
+        hVolAcc += vol
+
+// ════════════════════════════════════════════════════════════════════════════
+// BAR POC, DELTA LABELS, CANDLE COLOR
+// ════════════════════════════════════════════════════════════════════════════
+plot(showPoc ? pocPx : na, "Bar POC", pocC, 2, plot.style_cross)
+
+var label[] deltaLbls = array.new<label>()
+if showDeltaTxt and barstate.isconfirmed and not na(barDelta)
+    array.push(deltaLbls, label.new(bar_index, low, str.tostring(barDelta, format.volume), yloc = yloc.belowbar,
+         style = label.style_none, textcolor = barDelta >= 0 ? bullC : bearC, size = size.tiny))
+    if array.size(deltaLbls) > deltaTxtMax
+        label.delete(array.shift(deltaLbls))
+
+barcolor(colorBars and not na(barDelta) ? (barDelta >= 0 ? bullC : bearC) : na)
+
+// ════════════════════════════════════════════════════════════════════════════
+// TABLE — live read of the current bar
+// ════════════════════════════════════════════════════════════════════════════
+tblPos(string s) =>
+    switch s
+        "Bottom right" => position.bottom_right
+        "Top left"     => position.top_left
+        "Bottom left"  => position.bottom_left
+        => position.top_right
+
+var table tbl = table.new(tblPos(tablePos), 2, 6, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
+
+fmtV(float v) => na(v) ? "n/a" : str.tostring(v, format.volume)
+
+if showTable and barstate.islast
+    color dc = na(barDelta) ? color.gray : barDelta >= 0 ? bullC : bearC
+    color cc = cvd >= 0 ? bullC : bearC
+    float dPct = na(barDelta) or vol == 0 ? na : barDelta / vol * 100
+    table.cell(tbl, 0, 0, "Order flow", text_color = color.white, text_size = size.small)
+    table.cell(tbl, 1, 0, hasFp ? "Footprint" : "No footprint data", text_color = hasFp ? bullC : color.orange, text_size = size.small)
+    table.cell(tbl, 0, 1, "Buy vol",  text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 1, fmtV(buyVol),  text_color = bullC, text_size = size.small)
+    table.cell(tbl, 0, 2, "Sell vol", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 2, fmtV(sellVol), text_color = bearC, text_size = size.small)
+    table.cell(tbl, 0, 3, "Delta",    text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 3, fmtV(barDelta) + (na(dPct) ? "" : "  (" + str.tostring(dPct, "#.#") + "%)"), text_color = dc, text_size = size.small)
+    table.cell(tbl, 0, 4, "Session CVD", text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 4, hasFp ? fmtV(cvd) : "n/a", text_color = hasFp ? cc : color.gray, text_size = size.small)
+    table.cell(tbl, 0, 5, "Volume",   text_color = color.silver, text_size = size.small)
+    table.cell(tbl, 1, 5, fmtV(vol) + "  (" + str.tostring(z, "#.#") + "σ)", text_color = color.white, text_size = size.small)
+
+// ════════════════════════════════════════════════════════════════════════════
+// ALERTS — use "Once Per Bar Close"
+// ════════════════════════════════════════════════════════════════════════════
+alertcondition(bigBubble,   "Large volume bubble",     "{{ticker}}: large volume bubble at {{close}}")
+alertcondition(stackedBuy,  "Stacked buy imbalance",   "{{ticker}}: big stacked buy imbalance at {{close}}")
+alertcondition(stackedSell, "Stacked sell imbalance",  "{{ticker}}: big stacked sell imbalance at {{close}}")

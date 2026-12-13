@@ -1,0 +1,217 @@
+//@version=6
+indicator("Auto Fib Retracement", shorttitle = "Auto Fib", overlay = true, max_lines_count = 100, max_labels_count = 100, max_boxes_count = 10)
+
+// ════════════════════════════════════════════════════════════════════════════
+// INPUTS — FIBONACCI
+// ════════════════════════════════════════════════════════════════════════════
+const string G_FIB = "Fibonacci Retracement"
+anchorMode  = input.string("Pivots", "Anchor method", options = ["Pivots", "Highest/Lowest N bars", "Prior session H/L"], group = G_FIB,
+     tooltip = "Pivots: last confirmed pivot high and low.\nHighest/Lowest: extremes of the last N bars.\nPrior session: previous session's high and low.")
+pivotLen    = input.int(10, "Pivot lookback (bars each side)", minval = 1, group = G_FIB)
+rangeLen    = input.int(100, "Highest/Lowest length (N)", minval = 2, group = G_FIB)
+fibStyleS   = input.string("Solid", "Line style", options = ["Solid", "Dashed", "Dotted"], group = G_FIB)
+fibWidth    = input.int(1, "Line width", minval = 1, maxval = 4, group = G_FIB)
+showLabels  = input.bool(true, "Show ratio labels (centered on line)", group = G_FIB)
+labelSize   = input.string("Small", "Label size", options = ["Tiny", "Small", "Normal"], group = G_FIB)
+showPrices  = input.bool(false, "Show prices at right edge", group = G_FIB)
+lineExt     = input.int(3, "Lines extend past last bar (bars)", minval = 0, maxval = 200, group = G_FIB)
+showFrame   = input.bool(true, "Dotted frame (0/1 extensions + right edge)", group = G_FIB)
+frameExt    = input.int(5, "Frame distance past line end (bars)", minval = 1, maxval = 200, group = G_FIB)
+frameC      = input.color(color.new(color.white, 30), "Frame color", group = G_FIB)
+
+// ════════════════════════════════════════════════════════════════════════════
+// INPUTS — FIB LEVELS (toggle · ratio · color)
+// ════════════════════════════════════════════════════════════════════════════
+const string G_LVL = "Fib Levels"
+const color FIB_WHITE = color.white
+const color FIB_GREEN = #4CAF50
+l0On = input.bool(true,  "", inline = "l0", group = G_LVL)
+l0   = input.float(0.0,   "Level", inline = "l0", group = G_LVL)
+l0C  = input.color(FIB_WHITE, "", inline = "l0", group = G_LVL)
+l1On = input.bool(false, "", inline = "l1", group = G_LVL)
+l1   = input.float(0.236, "Level", inline = "l1", group = G_LVL)
+l1C  = input.color(FIB_WHITE, "", inline = "l1", group = G_LVL)
+l2On = input.bool(false, "", inline = "l2", group = G_LVL)
+l2   = input.float(0.382, "Level", inline = "l2", group = G_LVL)
+l2C  = input.color(FIB_WHITE, "", inline = "l2", group = G_LVL)
+l3On = input.bool(true,  "", inline = "l3", group = G_LVL)
+l3   = input.float(0.5,   "Level", inline = "l3", group = G_LVL)
+l3C  = input.color(FIB_WHITE, "", inline = "l3", group = G_LVL)
+l4On = input.bool(true,  "", inline = "l4", group = G_LVL)
+l4   = input.float(0.62,  "Level", inline = "l4", group = G_LVL)
+l4C  = input.color(FIB_WHITE, "", inline = "l4", group = G_LVL)
+l5On = input.bool(true,  "", inline = "l5", group = G_LVL)
+l5   = input.float(0.705, "Level", inline = "l5", group = G_LVL)
+l5C  = input.color(FIB_GREEN, "", inline = "l5", group = G_LVL)
+l6On = input.bool(true,  "", inline = "l6", group = G_LVL)
+l6   = input.float(0.79,  "Level", inline = "l6", group = G_LVL)
+l6C  = input.color(FIB_GREEN, "", inline = "l6", group = G_LVL)
+l7On = input.bool(true,  "", inline = "l7", group = G_LVL)
+l7   = input.float(1.0,   "Level", inline = "l7", group = G_LVL)
+l7C  = input.color(FIB_WHITE, "", inline = "l7", group = G_LVL)
+
+const string G_ZONE = "Zone Shading"
+showZone = input.bool(true, "Shade zone between two ratios", group = G_ZONE)
+zoneA    = input.float(0.705, "From", inline = "z", group = G_ZONE)
+zoneB    = input.float(0.79,  "To",   inline = "z", group = G_ZONE)
+zoneFill = input.color(color.new(color.gray, 75), "Fill", inline = "zc", group = G_ZONE)
+zoneBord = input.color(color.new(color.white, 0), "Border", inline = "zc", group = G_ZONE)
+
+const string G_EXT = "Fib Extensions"
+showExt = input.bool(false, "Show extensions", group = G_EXT)
+l8On = input.bool(true, "", inline = "l8", group = G_EXT)
+l8   = input.float(1.272, "Level", inline = "l8", group = G_EXT)
+l8C  = input.color(color.blue, "", inline = "l8", group = G_EXT)
+l9On = input.bool(true, "", inline = "l9", group = G_EXT)
+l9   = input.float(1.618, "Level", inline = "l9", group = G_EXT)
+l9C  = input.color(color.purple, "", inline = "l9", group = G_EXT)
+
+const string G_ALR = "Alerts"
+alertRatio = input.float(0.62, "Fib alert ratio", group = G_ALR, tooltip = "The 'Price crosses Fib level' alert fires on this ratio.")
+
+// ════════════════════════════════════════════════════════════════════════════
+// HELPERS
+// ════════════════════════════════════════════════════════════════════════════
+// Price of a Fib ratio. Same convention as TradingView's drawing tool:
+// ratio 0 = the swing END, ratio 1 = the swing START. Extensions >1 project past the start.
+fibPrice(float hi, float lo, bool up, float r) =>
+    float rng = hi - lo
+    up ? hi - rng * r : lo + rng * r
+
+lineStyle(string s) =>
+    switch s
+        "Solid"  => line.style_solid
+        "Dotted" => line.style_dotted
+        => line.style_dashed
+
+labelSz(string s) =>
+    switch s
+        "Tiny"   => size.tiny
+        "Normal" => size.normal
+        => size.small
+
+// ════════════════════════════════════════════════════════════════════════════
+// FIB ANCHORS — all three methods are computed every bar (Pine requires
+// ta.* / request.* calls on every bar), then one is selected below.
+// ════════════════════════════════════════════════════════════════════════════
+
+// 1) Pivots — confirmed `pivotLen` bars after the actual turn
+float ph = ta.pivothigh(high, pivotLen, pivotLen)
+float pl = ta.pivotlow(low, pivotLen, pivotLen)
+var float pvHi    = na
+var int   pvHiBar = na
+var float pvLo    = na
+var int   pvLoBar = na
+if not na(ph)
+    pvHi    := ph
+    pvHiBar := bar_index - pivotLen
+if not na(pl)
+    pvLo    := pl
+    pvLoBar := bar_index - pivotLen
+
+// 2) Highest high / lowest low over the last N bars
+float rHi    = ta.highest(high, rangeLen)
+float rLo    = ta.lowest(low, rangeLen)
+int   rHiBar = bar_index + ta.highestbars(high, rangeLen)   // highestbars returns a negative offset
+int   rLoBar = bar_index + ta.lowestbars(low, rangeLen)
+
+// 3) Prior session high/low — [1] + lookahead_on is the standard non-repainting form
+[pdH, pdL, pdO, pdC] = request.security(syminfo.tickerid, "D", [high[1], low[1], open[1], close[1]], lookahead = barmerge.lookahead_on)
+var int sessStart = na
+if timeframe.change("D")
+    sessStart := bar_index
+
+// Select the active anchor
+float fHi     = na
+float fLo     = na
+int   fStart  = na
+bool  upSwing = true
+switch anchorMode
+    "Pivots" =>
+        fHi     := pvHi
+        fLo     := pvLo
+        fStart  := math.min(pvHiBar, pvLoBar)
+        upSwing := pvHiBar > pvLoBar          // high came after low → up-swing
+    "Highest/Lowest N bars" =>
+        fHi     := rHi
+        fLo     := rLo
+        fStart  := math.min(rHiBar, rLoBar)
+        upSwing := rHiBar > rLoBar
+    =>
+        fHi     := pdH
+        fLo     := pdL
+        fStart  := sessStart
+        upSwing := pdC >= pdO                 // prior session closed up → treat as up-swing
+
+// Alert level as a series so alerts work on every bar, not just the last one
+float fibAlert = fibPrice(fHi, fLo, upSwing, alertRatio)
+
+// ════════════════════════════════════════════════════════════════════════════
+// FIB DRAWING — styled like TradingView's Fib tool:
+//   • ratio text centered on each line (label background = chart background,
+//     so the line looks broken around the text)
+//   • 0 and 1 extend as dotted lines to a dotted right edge
+//   • optional shaded box between two ratios
+// All objects exist only on the last bar and are rebuilt each update,
+// so old swings never leave drawings behind.
+// ════════════════════════════════════════════════════════════════════════════
+var float[] lvlVals = array.from(l0, l1, l2, l3, l4, l5, l6, l7, l8, l9)
+var color[] lvlCols = array.from(l0C, l1C, l2C, l3C, l4C, l5C, l6C, l7C, l8C, l9C)
+var bool[]  lvlOn   = array.from(l0On, l1On, l2On, l3On, l4On, l5On, l6On, l7On, showExt and l8On, showExt and l9On)
+var line[]  fibLines  = array.new<line>()
+var label[] fibLabels = array.new<label>()
+var box     zoneBox   = na
+
+if barstate.islast
+    // ── clear previous drawings ──
+    for ln in fibLines
+        line.delete(ln)
+    array.clear(fibLines)
+    for lb in fibLabels
+        label.delete(lb)
+    array.clear(fibLabels)
+    box.delete(zoneBox)
+
+    if not na(fHi) and not na(fLo) and not na(fStart)
+        int xEnd   = bar_index + lineExt
+        int xFrame = xEnd + frameExt
+        int xMid   = math.round((fStart + xEnd) / 2.0)
+
+        // ── shaded zone (drawn first so lines sit on top) ──
+        if showZone
+            float zTop = math.max(fibPrice(fHi, fLo, upSwing, zoneA), fibPrice(fHi, fLo, upSwing, zoneB))
+            float zBot = math.min(fibPrice(fHi, fLo, upSwing, zoneA), fibPrice(fHi, fLo, upSwing, zoneB))
+            zoneBox := box.new(left = fStart, top = zTop, right = xEnd, bottom = zBot, border_color = zoneBord,
+                 border_width = 1, bgcolor = zoneFill)
+
+        // ── level lines + centered ratio labels ──
+        for i = 0 to array.size(lvlVals) - 1
+            if array.get(lvlOn, i)
+                float r = array.get(lvlVals, i)
+                float p = fibPrice(fHi, fLo, upSwing, r)
+                color c = array.get(lvlCols, i)
+                array.push(fibLines, line.new(x1 = fStart, y1 = p, x2 = xEnd, y2 = p, xloc = xloc.bar_index,
+                     extend = extend.none, color = c, style = lineStyle(fibStyleS), width = fibWidth))
+                if showLabels
+                    array.push(fibLabels, label.new(x = xMid, y = p, text = str.tostring(r),
+                         style = label.style_label_center, color = chart.bg_color, textcolor = c, size = labelSz(labelSize)))
+                if showPrices
+                    array.push(fibLabels, label.new(x = showFrame ? xFrame : xEnd, y = p, text = str.tostring(p, format.mintick),
+                         style = label.style_label_left, color = color.new(color.black, 100), textcolor = c, size = labelSz(labelSize)))
+
+        // ── dotted frame: 0 and 1 extensions + vertical right edge ──
+        if showFrame
+            float p0 = fibPrice(fHi, fLo, upSwing, 0.0)
+            float p1 = fibPrice(fHi, fLo, upSwing, 1.0)
+            array.push(fibLines, line.new(xEnd, p0, xFrame, p0, color = frameC, style = line.style_dotted, width = 1))
+            array.push(fibLines, line.new(xEnd, p1, xFrame, p1, color = frameC, style = line.style_dotted, width = 1))
+            array.push(fibLines, line.new(xFrame, p0, xFrame, p1, color = frameC, style = line.style_dotted, width = 1))
+
+// ════════════════════════════════════════════════════════════════════════════
+// ALERT — set to "Once Per Bar Close" in the alert dialog for confirmed signals.
+// ta.cross is computed unconditionally (v6 short-circuits `and`).
+// ════════════════════════════════════════════════════════════════════════════
+bool fibCrossRaw = ta.cross(close, fibAlert)
+bool fibCross    = fibCrossRaw and not na(fibAlert[1]) and fibAlert == fibAlert[1]   // ignore "crosses" caused by the anchor moving
+
+alertcondition(fibCross, "Price crosses Fib level", "{{ticker}} crossed the Fib alert level at {{close}}")

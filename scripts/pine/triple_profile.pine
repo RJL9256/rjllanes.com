@@ -1,0 +1,319 @@
+//@version=6
+indicator("Triple Profile — Volume · Delta · TPO", shorttitle = "3 Profiles", overlay = true, max_boxes_count = 500, max_lines_count = 100, max_labels_count = 300)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Three session profiles side by side, to the right of price:
+//   VOLUME = where it traded      DELTA = who was aggressive      TPO = where time was spent
+// Levels are drawn where they line up:
+//   LVN (thin volume) + single prints (little time) + delta outlier (one side dominated)
+// Plus bar-level absorption bubbles: aggressive selling into an up-close (sellers
+// absorbed) or aggressive buying into a down-close (buyers absorbed).
+// Delta needs request.footprint() (Premium/Ultimate, real-volume symbol like NQ1!).
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── INPUTS ──────────────────────────────────────────────────────────────────
+const string G_P = "Profile"
+rowTicks = input.int(8, "Row size (ticks)", minval = 1, group = G_P, tooltip = "NQ: 4 ticks = 1 pt. Use 4–8 on 15s–5m, 20+ on 1h.")
+tpoMin   = input.int(30, "TPO period (minutes)", minval = 1, group = G_P)
+sessTf   = input.timeframe("D", "Profile resets every", group = G_P)
+vaPct    = input.int(70, "Value area %", minval = 10, maxval = 95, group = G_P)
+imbPct   = input.int(300, "Footprint imbalance %", minval = 100, group = G_P)
+
+const string G_D = "Display"
+colW    = input.int(30, "Column width (bars)", minval = 6, maxval = 150, group = G_D)
+colGap  = input.int(4, "Gap between columns (bars)", minval = 0, maxval = 50, group = G_D)
+offset  = input.int(10, "Gap from last bar (bars)", minval = 0, maxval = 200, group = G_D)
+maxRows = input.int(100, "Max rows drawn", minval = 20, maxval = 150, group = G_D)
+volC    = input.color(color.new(color.gray, 45), "Volume", inline = "c1", group = G_D)
+pocC    = input.color(#E040FB, "POC", inline = "c1", group = G_D)
+buyC    = input.color(#26C6DA, "Buyers", inline = "c2", group = G_D)
+sellC   = input.color(#7E57C2, "Sellers", inline = "c2", group = G_D)
+tpoC    = input.color(color.new(#C8A96A, 35), "TPO", inline = "c3", group = G_D)
+spC     = input.color(#FFE082, "Single prints", inline = "c3", group = G_D)
+lvlC    = input.color(#FFD600, "Level", group = G_D)
+
+const string G_L = "Levels (confluence)"
+lvnPct    = input.float(35, "LVN: max volume (% of POC)", minval = 5, maxval = 90, group = G_L)
+outK      = input.float(2.0, "Delta outlier (standard deviations)", minval = 0.5, step = 0.25, group = G_L)
+minConf   = input.int(2, "Signals needed for a level (of 3)", minval = 2, maxval = 3, group = G_L)
+tolRows   = input.int(2, "Alignment tolerance (rows)", minval = 0, maxval = 10, group = G_L)
+maxLevels = input.int(4, "Max levels (nearest to price)", minval = 1, maxval = 10, group = G_L)
+
+const string G_A = "Absorption"
+showAbs = input.bool(true, "Show absorption bubbles", group = G_A)
+absPct  = input.float(25, "Bar delta against the candle (%)", minval = 5, maxval = 90, group = G_A)
+absZ    = input.float(1.0, "Min volume (z-score)", step = 0.25, group = G_A)
+absLen  = input.int(50, "Volume average length", minval = 5, group = G_A)
+absMax  = input.int(40, "Max bubbles kept", minval = 5, maxval = 200, group = G_A)
+
+// ════════════════════════════════════════════════════════════════════════════
+// DATA
+// ════════════════════════════════════════════════════════════════════════════
+footprint fp = request.footprint(rowTicks, vaPct, imbPct)
+bool  hasFp  = not na(fp)
+float row    = rowTicks * syminfo.mintick
+bool  newSes = timeframe.change(sessTf)
+int   pid    = int(math.floor(time / (tpoMin * 60000.0)))
+
+var map<int, float> mV    = map.new<int, float>()   // volume per row
+var map<int, float> mD    = map.new<int, float>()   // delta per row
+var map<int, int>   mT    = map.new<int, int>()     // TPO count per row
+var map<int, int>   mMark = map.new<int, int>()     // last TPO period that touched the row
+var int sStart = na
+
+if newSes or na(sStart)
+    mV.clear()
+    mD.clear()
+    mT.clear()
+    mMark.clear()
+    sStart := bar_index
+
+// confirmed bars only, so realtime ticks don't double-count
+if barstate.isconfirmed
+    if hasFp
+        for r in fp.rows()
+            int k = int(math.floor((r.up_price() + r.down_price()) / 2 / row))
+            mV.put(k, nz(mV.get(k)) + r.total_volume())
+            mD.put(k, nz(mD.get(k)) + r.delta())
+    else
+        int   k0 = int(math.floor(low / row))
+        int   nb = math.max(1, math.min(int(math.floor(high / row)) - k0 + 1, 400))
+        float v  = nz(volume) / nb
+        for i = 0 to nb - 1
+            mV.put(k0 + i, nz(mV.get(k0 + i)) + v)
+    // TPO: each row counts once per TPO period
+    int t0 = int(math.floor(low / row))
+    int tn = math.max(1, math.min(int(math.floor(high / row)) - t0 + 1, 400))
+    for i = 0 to tn - 1
+        int k = t0 + i
+        if nz(mMark.get(k), -1) != pid
+            mMark.put(k, pid)
+            mT.put(k, nz(mT.get(k)) + 1)
+
+// ════════════════════════════════════════════════════════════════════════════
+// ABSORPTION BUBBLES
+// ════════════════════════════════════════════════════════════════════════════
+float bd = hasFp ? fp.delta() : na
+float bv = hasFp ? fp.buy_volume() + fp.sell_volume() : volume
+float vA = ta.sma(bv, absLen)
+float vS = ta.stdev(bv, absLen)
+float vz = vS > 0 ? (bv - vA) / vS : 0.0
+float dp = na(bd) or bv == 0 ? na : bd / bv * 100
+
+bool sellAbs = showAbs and barstate.isconfirmed and not na(dp) and dp <= -absPct and close > open and vz >= absZ
+bool buyAbs  = showAbs and barstate.isconfirmed and not na(dp) and dp >= absPct and close < open and vz >= absZ
+
+var label[] bubbles = array.new<label>()
+if sellAbs or buyAbs
+    string tip = (sellAbs ? "Sellers absorbed" : "Buyers absorbed") + "\nBar delta: " + str.tostring(bd, format.volume) +
+         " (" + str.tostring(dp, "0") + "%)\nVolume: " + str.tostring(bv, format.volume)
+    array.push(bubbles, label.new(bar_index, sellAbs ? low : high, "", yloc = sellAbs ? yloc.belowbar : yloc.abovebar,
+         style = label.style_circle, color = color.new(sellAbs ? sellC : buyC, 30), size = vz >= absZ + 2 ? size.normal : size.small, tooltip = tip))
+    if array.size(bubbles) > absMax
+        label.delete(array.shift(bubbles))
+
+// ════════════════════════════════════════════════════════════════════════════
+// PROFILES, LEVELS, DRAWING — rebuilt on the last bar
+// ════════════════════════════════════════════════════════════════════════════
+var box[]   pBoxes  = array.new<box>()
+var line[]  pLines  = array.new<line>()
+var label[] pLabels = array.new<label>()
+var float[] lvlPx   = array.new<float>()
+
+if barstate.islast
+    for x in pBoxes
+        box.delete(x)
+    array.clear(pBoxes)
+    for x in pLines
+        line.delete(x)
+    array.clear(pLines)
+    for x in pLabels
+        label.delete(x)
+    array.clear(pLabels)
+    array.clear(lvlPx)
+
+    array<int> ks = mV.keys()
+    array.sort(ks)
+    int n = array.size(ks)
+    if n > 0
+        // aligned row arrays
+        array<float> vols = array.new<float>()
+        array<float> dels = array.new<float>()
+        array<int>   tpos = array.new<int>()
+        array<bool>  live = array.new<bool>()
+        for k in ks
+            array.push(vols, nz(mV.get(k)))
+            array.push(dels, nz(mD.get(k)))
+            array.push(tpos, nz(mT.get(k)))
+            array.push(live, nz(mMark.get(k), -1) == pid)
+        float maxV = array.max(vols)
+        int   pocI = array.indexof(vols, maxV)
+        float dSd  = hasFp ? array.stdev(dels) : 0.0
+
+        // value area
+        float totV = array.sum(vols)
+        int   vaLo = pocI
+        int   vaHi = pocI
+        float vaV  = maxV
+        while vaV < totV * vaPct / 100 and (vaLo > 0 or vaHi < n - 1)
+            float up = vaHi < n - 1 ? array.get(vols, vaHi + 1) : -1.0
+            float dn = vaLo > 0 ? array.get(vols, vaLo - 1) : -1.0
+            if up >= dn
+                vaHi += 1
+                vaV  += up
+            else
+                vaLo -= 1
+                vaV  += dn
+
+        // ── per-row signals ──
+        array<bool> isLvn = array.new<bool>(n, false)
+        array<bool> isSp  = array.new<bool>(n, false)
+        array<bool> isOut = array.new<bool>(n, false)
+        if n >= 5
+            for i = 1 to n - 2
+                float s0 = (array.get(vols, math.max(0, i - 2)) + array.get(vols, i - 1) + array.get(vols, i)) / 3
+                float s1 = (array.get(vols, i - 1) + array.get(vols, i) + array.get(vols, i + 1)) / 3
+                float s2 = (array.get(vols, i) + array.get(vols, i + 1) + array.get(vols, math.min(n - 1, i + 2))) / 3
+                if s1 <= s0 and s1 <= s2 and array.get(vols, i) < lvnPct / 100 * maxV
+                    array.set(isLvn, i, true)
+        for i = 0 to n - 1
+            // single print = touched in exactly one TPO period, and not just the period that's still forming
+            if array.get(tpos, i) == 1 and not array.get(live, i)
+                array.set(isSp, i, true)
+            if hasFp and dSd > 0 and math.abs(array.get(dels, i)) >= outK * dSd
+                array.set(isOut, i, true)
+
+        // ── confluence: rows where enough signals line up within the tolerance ──
+        array<int> score = array.new<int>(n, 0)
+        for i = 0 to n - 1
+            bool aL = false
+            bool aS = false
+            bool aO = false
+            for j = math.max(0, i - tolRows) to math.min(n - 1, i + tolRows)
+                aL := aL or array.get(isLvn, j)
+                aS := aS or array.get(isSp, j)
+                aO := aO or array.get(isOut, j)
+            array.set(score, i, (aL ? 1 : 0) + (aS ? 1 : 0) + (aO ? 1 : 0))
+
+        // merge contiguous qualifying rows into zones; keep the nearest to price
+        array<float> zMid  = array.new<float>()
+        array<float> zDist = array.new<float>()
+        array<string> zTxt = array.new<string>()
+        int zs = 0
+        while zs < n
+            if array.get(score, zs) >= minConf
+                int ze = zs
+                while ze + 1 < n and array.get(score, ze + 1) >= minConf
+                    ze += 1
+                bool hL = false
+                bool hS = false
+                bool hO = false
+                for q = math.max(0, zs - tolRows) to math.min(n - 1, ze + tolRows)
+                    hL := hL or array.get(isLvn, q)
+                    hS := hS or array.get(isSp, q)
+                    hO := hO or array.get(isOut, q)
+                float mid = (array.get(ks, zs) * row + (array.get(ks, ze) + 1) * row) / 2
+                array.push(zMid, mid)
+                array.push(zDist, math.abs(mid - close))
+                array.push(zTxt, (hL ? "LVN " : "") + (hS ? "· SINGLE PRINTS " : "") + (hO ? "· Δ OUTLIER" : ""))
+                zs := ze + 1
+            else
+                zs += 1
+
+        // ── column positions ──
+        int xV0  = bar_index + offset
+        int xD0  = xV0 + colW + colGap
+        int half = int(math.floor(colW / 2.0))
+        int xDc  = xD0 + half
+        int xT0  = xD0 + colW + colGap
+        int xEnd = xT0 + colW
+
+        // ── aggregate rows for drawing ──
+        int grp = math.max(1, int(math.ceil(n / float(maxRows))))
+        array<float> gV  = array.new<float>()
+        array<float> gD  = array.new<float>()
+        array<float> gT  = array.new<float>()
+        array<bool>  gSp = array.new<bool>()
+        array<bool>  gP  = array.new<bool>()
+        array<bool>  gVa = array.new<bool>()
+        array<float> gTop = array.new<float>()
+        array<float> gBot = array.new<float>()
+        int g = 0
+        while g < n
+            int   e  = math.min(n - 1, g + grp - 1)
+            float sv = 0.0
+            float sd = 0.0
+            float st = 0.0
+            bool  sp = false
+            for q = g to e
+                sv += array.get(vols, q)
+                sd += array.get(dels, q)
+                st := math.max(st, array.get(tpos, q))
+                sp := sp or array.get(isSp, q)
+            array.push(gV, sv)
+            array.push(gD, sd)
+            array.push(gT, st)
+            array.push(gSp, sp)
+            array.push(gP, pocI >= g and pocI <= e)
+            array.push(gVa, e >= vaLo and g <= vaHi)
+            array.push(gTop, (array.get(ks, e) + 1) * row)
+            array.push(gBot, array.get(ks, g) * row)
+            g += grp
+        float mGV = array.max(gV)
+        float mGD = math.max(math.abs(array.max(gD)), math.abs(array.min(gD)))
+        float mGT = array.max(gT)
+
+        for r = 0 to array.size(gV) - 1
+            float top = array.get(gTop, r)
+            float bot = array.get(gBot, r)
+            // VOLUME
+            int wv = math.max(1, int(math.round(colW * array.get(gV, r) / math.max(mGV, 1e-10))))
+            color vc = array.get(gP, r) ? pocC : array.get(gVa, r) ? volC : color.new(volC, 70)
+            array.push(pBoxes, box.new(xV0, top, xV0 + wv, bot, border_color = color.new(color.black, 100), bgcolor = vc))
+            // DELTA (buyers right of center, sellers left)
+            if hasFp and mGD > 0
+                float d  = array.get(gD, r)
+                int   wd = math.max(1, int(math.round(half * math.abs(d) / mGD)))
+                if d >= 0
+                    array.push(pBoxes, box.new(xDc, top, xDc + wd, bot, border_color = color.new(color.black, 100), bgcolor = color.new(buyC, 20)))
+                else
+                    array.push(pBoxes, box.new(xDc - wd, top, xDc, bot, border_color = color.new(color.black, 100), bgcolor = color.new(sellC, 20)))
+            // TPO
+            int wt = math.max(1, int(math.round(colW * array.get(gT, r) / math.max(mGT, 1.0))))
+            array.push(pBoxes, box.new(xT0, top, xT0 + wt, bot, border_color = color.new(color.black, 100), bgcolor = array.get(gSp, r) ? spC : tpoC))
+
+        // headers + frame
+        float hiP = (array.get(ks, n - 1) + 1) * row
+        float loP = array.get(ks, 0) * row
+        array.push(pLabels, label.new(xV0 + half, hiP, "VOLUME", style = label.style_label_down, color = color.new(color.black, 100), textcolor = color.gray, size = size.small))
+        array.push(pLabels, label.new(xDc, hiP, hasFp ? "DELTA" : "DELTA (no footprint)", style = label.style_label_down, color = color.new(color.black, 100), textcolor = sellC, size = size.small))
+        array.push(pLabels, label.new(xT0 + half, hiP, "TPO", style = label.style_label_down, color = color.new(color.black, 100), textcolor = spC, size = size.small))
+        array.push(pLines, line.new(xDc, hiP, xDc, loP, color = color.new(color.gray, 70), style = line.style_dotted))
+
+        // POC across the session
+        float pocPx = (array.get(ks, pocI) + 0.5) * row
+        array.push(pLines, line.new(sStart, pocPx, xEnd, pocPx, color = color.new(pocC, 40), style = line.style_dotted))
+
+        // ── confluence levels ──
+        if array.size(zMid) > 0
+            array<int> ord = array.sort_indices(zDist, order.ascending)
+            int shown = math.min(maxLevels, array.size(ord))
+            for z = 0 to shown - 1
+                int   zi = array.get(ord, z)
+                float lp = array.get(zMid, zi)
+                array.push(lvlPx, lp)
+                array.push(pLines, line.new(sStart, lp, xEnd, lp, color = lvlC, width = 2))
+                array.push(pLabels, label.new(bar_index + 2, lp, "LEVEL  " + str.tostring(lp, format.mintick) + "   " + array.get(zTxt, zi),
+                     style = label.style_label_left, color = color.new(color.black, 100), textcolor = lvlC, size = size.small))
+
+// ════════════════════════════════════════════════════════════════════════════
+// ALERTS — use "Once Per Bar Close"
+// ════════════════════════════════════════════════════════════════════════════
+bool levelTouch = false
+for p in lvlPx
+    if low <= p and high >= p
+        levelTouch := true
+
+alertcondition(levelTouch, "Price at confluence level", "{{ticker}}: price is at a volume/delta/TPO level ({{close}})")
+alertcondition(sellAbs,    "Sellers absorbed",          "{{ticker}}: sellers absorbed at {{close}}")
+alertcondition(buyAbs,     "Buyers absorbed",           "{{ticker}}: buyers absorbed at {{close}}")
