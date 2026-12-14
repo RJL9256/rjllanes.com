@@ -1,0 +1,499 @@
+//@version=6
+indicator("CRT Projector: 30m · 1H · 4H Candle Range Theory", shorttitle = "CRT Projector", overlay = true, max_bars_back = 1000, max_lines_count = 300, max_labels_count = 300, max_boxes_count = 300)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Candle Range Theory on three higher timeframes at once.
+//  • Range candle = the previous closed HTF candle → CRH (high) / CRL (low)
+//  • Manipulation = the next candle sweeps CRH or CRL and CLOSES back inside → CRT ▼ / ▲
+//  • SP (setup point) = the last opposite candle at the sweep extreme on your chart;
+//    a close back through its far edge (blue line) = entry ▼ / ▲
+//  • Exits: EX1 = 50% of the range · EX2 = range candle's open · EXIT3 = the opposite side
+//  • Stop: beyond the sweep extreme + buffer
+//  • The last 3 candles of each timeframe are projected to the right of price
+//  • PD arrays inside the CRT (premium half for shorts, discount half for longs):
+//      FVG  = gap left by the move away from the sweep
+//      iFVG = an opposite gap from the manipulation leg that price closed back through
+//      BB   = the origin of the manipulation leg, broken → breaker
+//    Each one is removed once price closes through it.
+//  • Confirmation (tags on each entry, each can be made required):
+//      ABS = footprint absorption on the sweep (aggressive orders beyond the range that failed)
+//      Δ   = delta flips with the entry bar (TradingView footprint data, Premium+)
+//      SMT = ES / YM did NOT sweep the same side while NQ did
+//    Volatility filter skips entries when ATR is far below or above normal.
+//    Early alerts: on 1m–5m charts, a completed 15s close through the trigger alerts before the bar closes.
+//  • Status panel: "CRT ▲/▼" = active setup, "Waiting" = sweep in progress, "Off" = disabled
+// ════════════════════════════════════════════════════════════════════════════
+
+// ───────── Inputs ─────────
+const string G_TF = "Timeframes"
+on30  = input.bool(true, "30m", inline = "a", group = G_TF)
+st30  = input.string("Solid", "", options = ["Solid", "Dashed", "Dotted"], inline = "a", group = G_TF)
+on60  = input.bool(true, "1H", inline = "b", group = G_TF)
+st60  = input.string("Dashed", "", options = ["Solid", "Dashed", "Dotted"], inline = "b", group = G_TF)
+on240 = input.bool(true, "4H", inline = "c", group = G_TF)
+st240 = input.string("Dotted", "", options = ["Solid", "Dashed", "Dotted"], inline = "c", group = G_TF)
+expK  = input.int(2, "Setup expires after (HTF candles)", minval = 1, group = G_TF)
+
+const string G_TR = "Entries"
+showSig = input.bool(true, "Show entries with risk/reward box", group = G_TR)
+tpPick  = input.string("EX2 (range open)", "Target", options = ["EX1 (50%)", "EX2 (range open)", "EXIT3 (opposite side)"], group = G_TR)
+slBuf   = input.int(4, "Stop buffer beyond the sweep (ticks)", minval = 0, group = G_TR)
+keepN   = input.int(4, "Keep last N entries drawn", minval = 1, maxval = 20, group = G_TR)
+
+const string G_PD = "PD arrays inside the CRT"
+showPD  = input.bool(true, "Show PD arrays", group = G_PD)
+pdFVG   = input.bool(true, "FVG", inline = "p", group = G_PD)
+pdIFVG  = input.bool(true, "iFVG", inline = "p", group = G_PD)
+pdBB    = input.bool(true, "BB", inline = "p", group = G_PD)
+pdPrem  = input.bool(true, "Only in premium (shorts) / discount (longs)", group = G_PD)
+maxZ    = input.int(4, "Max PD arrays per timeframe", minval = 1, maxval = 10, group = G_PD)
+showCE  = input.bool(true, "Show 50% (CE) line on FVGs", group = G_PD)
+fvgC    = input.color(color.new(#7E57C2, 75), "FVG", inline = "pc", group = G_PD)
+ifvgC   = input.color(color.new(#FF9800, 75), "iFVG", inline = "pc", group = G_PD)
+bbC     = input.color(color.new(#00BCD4, 75), "BB", inline = "pc", group = G_PD)
+
+const string G_CF = "Confirmation"
+useFP   = input.bool(true, "Footprint absorption + delta (Premium)", group = G_CF)
+fpTicks = input.int(4, "Footprint ticks per row", minval = 1, group = G_CF)
+absMin  = input.float(0.05, "Absorption: net delta beyond the range ≥ (× that volume)", minval = 0, step = 0.01, group = G_CF, tooltip = "Short CRT: net aggressive BUYING above CRH that still closed back inside = buyers absorbed/trapped. Long CRT: the mirror below CRL.")
+reqAbs  = input.bool(false, "Require absorption", group = G_CF)
+reqFlip = input.bool(false, "Require delta flip on the entry bar", group = G_CF)
+useSMT  = input.bool(true, "SMT vs other indices", group = G_CF)
+smt1    = input.symbol("CME_MINI:ES1!", "SMT symbol 1", group = G_CF)
+smt2    = input.symbol("CBOT_MINI:YM1!", "SMT symbol 2", group = G_CF)
+reqSMT  = input.bool(false, "Require SMT", group = G_CF)
+useVol  = input.bool(true, "Volatility filter", group = G_CF)
+volLo   = input.float(0.7, "Skip below (× average ATR)", minval = 0, step = 0.05, group = G_CF)
+volHi   = input.float(2.0, "Skip above (× average ATR)", minval = 0.5, step = 0.1, group = G_CF)
+earlyOn = input.bool(true, "Early alerts from 15s closes (1m–5m charts)", group = G_CF)
+
+const string G_D = "Display"
+showLvls = input.bool(true, "CRH / CRL / exits", group = G_D)
+showBox  = input.bool(true, "Manipulation and SP boxes", group = G_D)
+showProj = input.bool(true, "Project HTF candles to the right", group = G_D)
+projOff  = input.int(12, "Projection offset (bars)", minval = 2, group = G_D)
+colW     = input.int(14, "Space between timeframe columns (bars)", minval = 6, group = G_D)
+upC   = input.color(#089981, "Bull", inline = "k", group = G_D)
+dnC   = input.color(#f23645, "Bear", inline = "k", group = G_D)
+manC  = input.color(color.new(#9598A1, 75), "Manipulation", inline = "k2", group = G_D)
+spC   = input.color(color.new(#f23645, 70), "SP zone", inline = "k2", group = G_D)
+trgC  = input.color(#2962FF, "Trigger", inline = "k2", group = G_D)
+txC   = input.color(#9598A1, "Labels", inline = "k3", group = G_D)
+tblBg = input.color(#1E222D, "Panel", inline = "k3", group = G_D)
+
+// ───────── Helpers ─────────
+lstyle(string s) => s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.style_dotted : line.style_solid
+
+type Crt
+    string name
+    int    sec
+    bool   on      = true
+    string sty     = "Solid"
+    int    dir     = 0
+    bool   waiting = false
+    float  rH      = na
+    float  rL      = na
+    float  rO      = na
+    float  swX     = na
+    int    swT     = na
+    float  obT     = na
+    float  obB     = na
+    float  trig    = na
+    int    setT    = na
+    bool   fired   = false
+    array<float>  zT
+    array<float>  zB
+    array<string> zK
+    array<int>    zX
+    array<float>  cT
+    array<float>  cB
+    array<int>    cX
+    float  bbT     = na
+    float  bbB     = na
+    int    bbX     = na
+    float  aD      = 0.0
+    float  aV      = 0.0
+    float  bD      = 0.0
+    float  bV      = 0.0
+    bool   absOk   = false
+    bool   smt     = false
+    bool   flip    = false
+    float  absR    = na
+    bool   earlyHit = false
+
+newCrt(string n, int sec) =>
+    Crt.new(n, sec, zT = array.new<float>(), zB = array.new<float>(), zK = array.new<string>(), zX = array.new<int>(), cT = array.new<float>(), cB = array.new<float>(), cX = array.new<int>())
+
+// is a zone in the useful half of the range and on the right side of the sweep?
+inHalf(Crt c, float t, float b) =>
+    float mid = (c.rH + c.rL) / 2
+    float zm  = (t + b) / 2
+    bool side = c.dir == -1 ? b < c.swX : t > c.swX
+    bool half = not pdPrem or (c.dir == -1 ? zm >= mid : zm <= mid)
+    side and half
+
+addZone(Crt c, float t, float b, string k, int x) =>
+    if inHalf(c, t, b)
+        c.zT.push(t)
+        c.zB.push(b)
+        c.zK.push(k)
+        c.zX.push(x)
+        if c.zT.size() > maxZ
+            c.zT.shift()
+            c.zB.shift()
+            c.zK.shift()
+            c.zX.shift()
+
+var array<box>   sigBoxes  = array.new<box>()
+var array<label> sigLabels = array.new<label>()
+
+// Process one timeframe every bar
+proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1, float c1, int t1, float h0, float l0, float cl0, float pD, float pV, bool sBear, bool sBull, bool vOK) =>
+    bool fire = false
+    if c.on
+        bool newHtf = t1 != t1[1]
+        if newHtf
+            bool bear = h1 > h2 and c1 < h2 and c1 > l2
+            bool bull = l1 < l2 and c1 > l2 and c1 < h2
+            // footprint totals of the sweep candle beyond the range (collected while it formed)
+            float swAD = c.aD
+            float swAV = c.aV
+            float swBD = c.bD
+            float swBV = c.bV
+            c.aD := 0.0
+            c.aV := 0.0
+            c.bD := 0.0
+            c.bV := 0.0
+            if bear or bull
+                c.absR  := bear ? (swAV > 0 ? swAD / swAV : na) : (swBV > 0 ? swBD / swBV : na)
+                c.absOk   := useFP and not na(c.absR) and (bear ? c.absR >= absMin : c.absR <= -absMin)
+                c.smt   := useSMT and (bear ? sBear : sBull)
+                c.flip  := false
+                c.earlyHit := false
+                c.dir   := bear ? -1 : 1
+                c.rH    := h2
+                c.rL    := l2
+                c.rO    := o2
+                c.swX   := bear ? h1 : l1
+                c.swT   := t1
+                c.setT  := time
+                c.fired := false
+                c.obT   := na
+                c.obB   := na
+                // find the sweep extreme inside the sweep candle on the chart
+                int kx = 1
+                float ext = bear ? high[1] : low[1]
+                int lim = math.min(bar_index, 900)
+                for k = 1 to lim
+                    if time[k] < t1
+                        break
+                    if bear ? high[k] > ext : low[k] < ext
+                        ext := bear ? high[k] : low[k]
+                        kx := k
+                // SP = last opposite candle at or just before the extreme
+                int lim2 = math.min(kx + 6, bar_index)
+                for k = kx to lim2
+                    if bear ? close[k] > open[k] : close[k] < open[k]
+                        c.obT := high[k]
+                        c.obB := low[k]
+                        break
+                c.trig := bear ? (na(c.obB) ? low[kx] : c.obB) : (na(c.obT) ? high[kx] : c.obT)
+                // ── PD arrays formed during the range + sweep candles ──
+                c.zT.clear()
+                c.zB.clear()
+                c.zK.clear()
+                c.zX.clear()
+                c.cT.clear()
+                c.cB.clear()
+                c.cX.clear()
+                c.bbT := na
+                c.bbB := na
+                c.bbX := na
+                int   startT = t1 - c.sec * 1000
+                float minC = close
+                float maxC = close
+                int   kOrg = kx
+                float org  = bear ? low[kx] : high[kx]
+                for k = 1 to math.min(bar_index - 2, 900)
+                    if time[k] < startT
+                        break
+                    // FVG in the CRT direction, formed after the sweep extreme
+                    if pdFVG and k < kx
+                        if bear and high[k] < low[k + 2]
+                            addZone(c, low[k + 2], high[k], "FVG", time[k + 1])
+                        if not bear and low[k] > high[k + 2]
+                            addZone(c, low[k], high[k + 2], "FVG", time[k + 1])
+                    // opposite FVG (manipulation leg): inverted already, or kept as a candidate
+                    if pdIFVG
+                        if bear and low[k] > high[k + 2]
+                            if minC < high[k + 2]
+                                addZone(c, low[k], high[k + 2], "iFVG", time[k + 1])
+                            else
+                                c.cT.push(low[k])
+                                c.cB.push(high[k + 2])
+                                c.cX.push(time[k + 1])
+                        if not bear and high[k] < low[k + 2]
+                            if maxC > low[k + 2]
+                                addZone(c, low[k + 2], high[k], "iFVG", time[k + 1])
+                            else
+                                c.cT.push(low[k + 2])
+                                c.cB.push(high[k])
+                                c.cX.push(time[k + 1])
+                    // origin of the manipulation leg (lowest low before a bear sweep / highest high before a bull sweep)
+                    if k > kx and (bear ? low[k] < org : high[k] > org)
+                        org  := bear ? low[k] : high[k]
+                        kOrg := k
+                    minC := math.min(minC, close[k])
+                    maxC := math.max(maxC, close[k])
+                // BB candidate: last opposite candle at the leg origin
+                if pdBB and kOrg > kx
+                    int lim3 = math.min(kOrg + 5, bar_index)
+                    for k = kOrg to lim3
+                        if bear ? close[k] < open[k] : close[k] > open[k]
+                            c.bbT := high[k]
+                            c.bbB := low[k]
+                            c.bbX := time[k]
+                            break
+        // collect footprint delta/volume traded beyond the previous candle's range
+        if not na(pD)
+            if high > h1
+                c.aD += pD
+                c.aV += pV
+            if low < l1
+                c.bD += pD
+                c.bV += pV
+        // live: is the current HTF candle sweeping the previous one?
+        c.waiting := c.dir == 0 and ((h0 > h1 and cl0 < h1) or (l0 < l1 and cl0 > l1))
+        if c.dir != 0
+            // new FVG in the CRT direction
+            if pdFVG
+                if c.dir == -1 and high < low[2] and close[1] < open[1]
+                    addZone(c, low[2], high, "FVG", time[1])
+                if c.dir == 1 and low > high[2] and close[1] > open[1]
+                    addZone(c, low, high[2], "FVG", time[1])
+            // candidates become iFVGs when price closes through them
+            if c.cT.size() > 0
+                for i = c.cT.size() - 1 to 0
+                    bool inv = c.dir == -1 ? close < c.cB.get(i) : close > c.cT.get(i)
+                    if inv
+                        addZone(c, c.cT.get(i), c.cB.get(i), "iFVG", c.cX.get(i))
+                        c.cT.remove(i)
+                        c.cB.remove(i)
+                        c.cX.remove(i)
+            // leg origin becomes a breaker when price closes through it
+            if not na(c.bbT) and (c.dir == -1 ? close < c.bbB : close > c.bbT)
+                addZone(c, c.bbT, c.bbB, "BB", c.bbX)
+                c.bbT := na
+                c.bbB := na
+            // remove PD arrays price has closed through
+            if c.zT.size() > 0
+                for i = c.zT.size() - 1 to 0
+                    bool dead = c.dir == -1 ? close > c.zT.get(i) : close < c.zB.get(i)
+                    if dead
+                        c.zT.remove(i)
+                        c.zB.remove(i)
+                        c.zK.remove(i)
+                        c.zX.remove(i)
+            float tp3 = c.dir == -1 ? c.rL : c.rH
+            bool stopHit = c.dir == -1 ? high > c.swX : low < c.swX
+            bool tgtHit  = c.dir == -1 ? low <= tp3 : high >= tp3
+            bool expired = time - c.setT > expK * c.sec * 1000
+            // entry: close back through the SP trigger
+            bool flipNow = not na(pD) and (c.dir == -1 ? pD < 0 : pD > 0)
+            bool gates   = vOK and (not reqAbs or c.absOk) and (not reqSMT or c.smt) and (not reqFlip or flipNow)
+            if not c.fired and barstate.isconfirmed and not na(c.trig) and (c.dir == -1 ? close < c.trig : close > c.trig) and not stopHit and gates
+                c.fired := true
+                c.flip  := flipNow
+                fire := true
+            if stopHit or tgtHit or expired
+                c.dir := 0
+    fire
+
+var Crt c30  = newCrt("30m", 1800)
+var Crt c60  = newCrt("1H", 3600)
+var Crt c240 = newCrt("4H", 14400)
+c30.on   := on30
+c60.on   := on60
+c240.on  := on240
+c30.sty  := st30
+c60.sty  := st60
+c240.sty := st240
+
+// ───────── HTF data: closed candles (no repaint) + the live candle ─────────
+[a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_t1] = request.security(syminfo.tickerid, "30", [open[2], high[2], low[2], close[2], open[1], high[1], low[1], close[1], time[1]], lookahead = barmerge.lookahead_on)
+[a_o0, a_h0, a_l0, a_c0] = request.security(syminfo.tickerid, "30", [open, high, low, close])
+[b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_t1] = request.security(syminfo.tickerid, "60", [open[2], high[2], low[2], close[2], open[1], high[1], low[1], close[1], time[1]], lookahead = barmerge.lookahead_on)
+[b_o0, b_h0, b_l0, b_c0] = request.security(syminfo.tickerid, "60", [open, high, low, close])
+[d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_t1] = request.security(syminfo.tickerid, "240", [open[2], high[2], low[2], close[2], open[1], high[1], low[1], close[1], time[1]], lookahead = barmerge.lookahead_on)
+[d_o0, d_h0, d_l0, d_c0] = request.security(syminfo.tickerid, "240", [open, high, low, close])
+
+// ───────── Footprint (one request per script) ─────────
+footprint fp = request.footprint(fpTicks, 70, 300)
+float fpD = useFP and not na(fp) ? fp.delta() : na
+float fpV = useFP and not na(fp) ? fp.buy_volume() + fp.sell_volume() : na
+bool  fpOk = not na(fpD)
+
+// ───────── SMT: did ES / YM sweep the same side of their own range? ─────────
+smtPair(string sym, string tf) =>
+    [h2, l2, h1, l1] = request.security(sym, tf, [high[2], low[2], high[1], low[1]], lookahead = barmerge.lookahead_on)
+    [h1 > h2, l1 < l2]
+[e30u, e30d]   = smtPair(smt1, "30")
+[y30u, y30d]   = smtPair(smt2, "30")
+[e60u, e60d]   = smtPair(smt1, "60")
+[y60u, y60d]   = smtPair(smt2, "60")
+[e240u, e240d] = smtPair(smt1, "240")
+[y240u, y240d] = smtPair(smt2, "240")
+// short SMT: NQ swept the high but at least one other index did not
+bool s30Bear  = not e30u or not y30u
+bool s30Bull  = not e30d or not y30d
+bool s60Bear  = not e60u or not y60u
+bool s60Bull  = not e60d or not y60d
+bool s240Bear = not e240u or not y240u
+bool s240Bull = not e240d or not y240d
+
+// ───────── Volatility ─────────
+float atrN  = ta.atr(14)
+float atrB  = ta.sma(atrN, 100)
+float vRat  = atrB > 0 ? atrN / atrB : 1.0
+bool  volOK = not useVol or (vRat >= volLo and vRat <= volHi)
+
+bool f30  = proc(c30, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_t1, a_h0, a_l0, a_c0, fpD, fpV, s30Bear, s30Bull, volOK)
+bool f60  = proc(c60, b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_t1, b_h0, b_l0, b_c0, fpD, fpV, s60Bear, s60Bull, volOK)
+bool f240 = proc(c240, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_t1, d_h0, d_l0, d_c0, fpD, fpV, s240Bear, s240Bull, volOK)
+
+// ───────── Early alerts from completed 15s closes (realtime, before the chart bar closes) ─────────
+int    cSec  = timeframe.in_seconds()
+string ltfTF = cSec <= 15 ? "5S" : cSec <= 300 ? "15S" : "5"
+array<float> ltfC = request.security_lower_tf(syminfo.tickerid, ltfTF, close)
+
+early(Crt c) =>
+    if earlyOn and cSec > 15 and cSec <= 300 and c.on and c.dir != 0 and not c.fired and not c.earlyHit and not na(c.trig) and barstate.isrealtime and not barstate.isconfirmed and ltfC.size() >= 2 and volOK
+        float done = ltfC.get(ltfC.size() - 2)
+        if c.dir == -1 ? done < c.trig : done > c.trig
+            c.earlyHit := true
+            alert("EARLY " + (c.dir == -1 ? "▼ " : "▲ ") + syminfo.ticker + " " + c.name + " CRT: 15s close through the SP line at " + str.tostring(done, format.mintick) + " (bar not closed yet)", alert.freq_once_per_bar)
+early(c30)
+early(c60)
+early(c240)
+
+// ───────── Entries with a risk/reward box ─────────
+drawEntry(Crt c) =>
+    int   d  = c.fired ? (c.trig < c.swX ? -1 : 1) : 0
+    float e  = close
+    float sl = d == -1 ? c.swX + slBuf * syminfo.mintick : c.swX - slBuf * syminfo.mintick
+    float ex1 = (c.rH + c.rL) / 2
+    float tp = tpPick == "EX1 (50%)" ? ex1 : tpPick == "EX2 (range open)" ? c.rO : (d == -1 ? c.rL : c.rH)
+    // if the chosen target is behind the entry, use the opposite side of the range
+    if d == -1 ? tp >= e : tp <= e
+        tp := d == -1 ? c.rL : c.rH
+    float rr = math.abs(e - sl) > 0 ? math.abs(tp - e) / math.abs(e - sl) : na
+    int x2 = bar_index + 20
+    sigBoxes.push(box.new(bar_index, math.max(e, tp), x2, math.min(e, tp), border_color = color.new(upC, 60), bgcolor = color.new(upC, 85)))
+    sigBoxes.push(box.new(bar_index, math.max(e, sl), x2, math.min(e, sl), border_color = color.new(dnC, 60), bgcolor = color.new(dnC, 85)))
+    string tags = (c.smt ? " · SMT" : "") + (c.absOk ? " · ABS" : "") + (c.flip ? " · Δ" : "")
+    sigLabels.push(label.new(bar_index, e, (d == -1 ? "▼ " : "▲ ") + c.name + " CRT · " + str.tostring(rr, "#.0") + "R" + tags, yloc = d == -1 ? yloc.abovebar : yloc.belowbar, style = d == -1 ? label.style_label_down : label.style_label_up, color = d == -1 ? dnC : upC, textcolor = color.white, size = size.small))
+    while sigBoxes.size() > keepN * 2
+        box.delete(sigBoxes.shift())
+    while sigLabels.size() > keepN
+        label.delete(sigLabels.shift())
+    alert(syminfo.ticker + (d == -1 ? " SHORT " : " LONG ") + c.name + " CRT" + tags + " @ " + str.tostring(e, format.mintick) + " | SL " + str.tostring(sl, format.mintick) + " | TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+
+if showSig and f30
+    drawEntry(c30)
+if showSig and f60
+    drawEntry(c60)
+if showSig and f240
+    drawEntry(c240)
+
+alertcondition(f30 or f60 or f240, "CRT entry", "{{ticker}} CRT entry fired")
+
+// ───────── Live drawings (rebuilt on the last bar) ─────────
+var array<line>  lLines  = array.new<line>()
+var array<box>   lBoxes  = array.new<box>()
+var array<label> lLabels = array.new<label>()
+
+lvl(float y, int x1, int x2, color col, string sty, string txt) =>
+    lLines.push(line.new(x1, y, x2, y, xloc = xloc.bar_time, color = col, style = lstyle(sty)))
+    lLabels.push(label.new(x2, y, txt, xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
+
+drawCrt(Crt c) =>
+    if c.on and c.dir != 0
+        color col = c.dir == -1 ? dnC : upC
+        int   x1  = c.swT - c.sec * 1000
+        int   x2  = time + projOff * (time - time[1])
+        string arrow = c.dir == -1 ? " ▼" : " ▲"
+        if showLvls
+            lvl(c.rH, x1, x2, c.dir == -1 ? dnC : txC, c.sty, "CRH " + c.name + (c.dir == -1 ? arrow : ""))
+            lvl(c.rL, x1, x2, c.dir == 1 ? upC : txC, c.sty, "CRL " + c.name + (c.dir == 1 ? arrow : ""))
+            lvl((c.rH + c.rL) / 2, x1, x2, txC, "Dotted", "EX1 " + c.name)
+            lvl(c.rO, x1, x2, txC, "Dotted", "EX2 " + c.name)
+        if showBox
+            lBoxes.push(box.new(c.swT, math.max(c.swX, c.dir == -1 ? c.rH : c.rL), time, math.min(c.swX, c.dir == -1 ? c.rH : c.rL), xloc = xloc.bar_time, border_color = na, bgcolor = manC, text = "Manipulation" + (c.absOk ? " · ABS " + str.tostring(c.absR * 100, "#") + "%" : "") + (c.smt ? " · SMT" : ""), text_size = size.tiny, text_valign = text.align_top, text_color = txC))
+            if not na(c.obT)
+                lBoxes.push(box.new(c.swT, c.obT, time, c.obB, xloc = xloc.bar_time, border_color = na, bgcolor = c.dir == -1 ? spC : color.new(upC, 70), text = "SP " + c.name, text_size = size.tiny, text_color = col))
+            lLines.push(line.new(c.swT, c.trig, time, c.trig, xloc = xloc.bar_time, color = trgC, width = 2))
+        if showPD and c.zT.size() > 0
+            for i = 0 to c.zT.size() - 1
+                string k  = c.zK.get(i)
+                color  zc = k == "FVG" ? fvgC : k == "iFVG" ? ifvgC : bbC
+                float  zt = c.zT.get(i)
+                float  zb = c.zB.get(i)
+                lBoxes.push(box.new(c.zX.get(i), zt, x2, zb, xloc = xloc.bar_time, border_color = color.new(zc, 40), bgcolor = zc, text = k + " " + c.name, text_size = size.tiny, text_halign = text.align_right, text_color = color.new(zc, 0)))
+                if showCE and k != "BB"
+                    lLines.push(line.new(c.zX.get(i), (zt + zb) / 2, x2, (zt + zb) / 2, xloc = xloc.bar_time, color = color.new(zc, 20), style = line.style_dotted))
+
+// projected HTF candle (body + wick) at bar-index x
+projCandle(int x, float o, float h, float l, float cl) =>
+    color col = cl >= o ? upC : dnC
+    lBoxes.push(box.new(x - 1, math.max(o, cl), x + 1, math.min(o, cl), border_color = col, bgcolor = col))
+    lLines.push(line.new(x, h, x, l, color = col, width = 1))
+
+projTF(Crt c, int col, float o2, float h2, float l2, float c2, float o1, float h1, float l1, float c1, float o0, float h0, float l0, float c0) =>
+    if c.on
+        int base = bar_index + projOff + col * colW
+        projCandle(base, o2, h2, l2, c2)
+        projCandle(base + 4, o1, h1, l1, c1)
+        projCandle(base + 8, o0, h0, l0, c0)
+        lLabels.push(label.new(base + 4, math.min(l2, l1, l0), c.name, style = label.style_label_up, color = color.new(color.black, 100), textcolor = txC, size = size.normal))
+
+if barstate.islast
+    for x in lLines
+        line.delete(x)
+    for x in lBoxes
+        box.delete(x)
+    for x in lLabels
+        label.delete(x)
+    lLines.clear()
+    lBoxes.clear()
+    lLabels.clear()
+    drawCrt(c30)
+    drawCrt(c60)
+    drawCrt(c240)
+    if showProj
+        int col = 0
+        if on30
+            projTF(c30, col, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_o0, a_h0, a_l0, a_c0)
+            col += 1
+        if on60
+            projTF(c60, col, b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_o0, b_h0, b_l0, b_c0)
+            col += 1
+        if on240
+            projTF(c240, col, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_o0, d_h0, d_l0, d_c0)
+
+// ───────── Status panel ─────────
+var table panel = table.new(position.bottom_right, 1, 4, bgcolor = tblBg, border_color = color.new(txC, 80), border_width = 1)
+
+status(Crt c) =>
+    string s = not c.on ? c.name + " Off" : c.dir == -1 ? c.name + " CRT ▼" : c.dir == 1 ? c.name + " CRT ▲" : c.waiting ? c.name + " Waiting" : c.name + " —"
+    color  k = not c.on ? color.new(txC, 40) : c.dir == -1 ? dnC : c.dir == 1 ? upC : c.waiting ? #FFB74D : txC
+    [s, k]
+
+if barstate.islast
+    [s1, k1] = status(c30)
+    [s2, k2] = status(c60)
+    [s3, k3] = status(c240)
+    table.cell(panel, 0, 0, s1, text_color = k1, text_size = size.small)
+    table.cell(panel, 0, 1, s2, text_color = k2, text_size = size.small)
+    table.cell(panel, 0, 2, s3, text_color = k3, text_size = size.small)
+    string vTxt = "Vol " + str.tostring(vRat, "#.0") + "×" + (useVol ? (volOK ? " ✓" : " skip") : "") + "  ·  FP " + (useFP ? (fpOk ? "✓" : "n/a") : "off")
+    table.cell(panel, 0, 3, vTxt, text_color = volOK ? txC : #FFB74D, text_size = size.tiny)

@@ -1,0 +1,408 @@
+//@version=6
+strategy("Backtest: OTE vs CRT vs Paired (RJ)", shorttitle = "BT OTE/CRT", overlay = true, max_bars_back = 500, max_lines_count = 100, max_labels_count = 300, initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 1, commission_type = strategy.commission.cash_per_contract, commission_value = 0.5, slippage = 1, process_orders_on_close = true)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Backtests RJ's two entry models and the paired version on the chart timeframe.
+//   OTE only : 4H bias → chart structure break → pullback into OTE with a PD array → RSI dot
+//              Target: the leg high/low (fib 0).
+//   CRT only : 4H bias → CRT sweep + close back inside → structure break → return to a
+//              PD array left by the reversal (no OTE needed) → RSI dot. Target: other side of the CRT range.
+//   Paired   : CRT + the PD array must sit in the OTE (or EQ) → RSI dot. Target: CRT range.
+// Stop: beyond the swept/anchor extreme + buffer. Optional time stop. 1 contract.
+// Results table shows win rate and R stats (R = result ÷ initial risk).
+// ════════════════════════════════════════════════════════════════════════════
+
+const string G_BT = "Backtest"
+mode     = input.string("Paired (CRT + OTE)", "Model", options = ["OTE only", "CRT only", "Paired (CRT + OTE)"], group = G_BT)
+timeStop = input.int(30, "Time stop (minutes, 0 = off)", minval = 0, group = G_BT)
+useBias  = input.bool(true, "Require 4H bias", group = G_BT)
+minRR    = input.float(1.0, "Skip trades with planned RR below", minval = 0, step = 0.1, group = G_BT)
+fromDate = input.time(timestamp("2025-01-01"), "Test from", group = G_BT)
+
+const string G_M = "Timeframes"
+crtMode    = input.string("Auto", "CRT timeframe", options = ["Auto", "15", "60", "240"], group = G_M, tooltip = "Auto: 15s/1m chart → 15m, 5m chart → 1H, 15m chart → 4H.")
+expCandles = input.int(2, "Setup expires after (CRT candles)", minval = 1, group = G_M)
+oteExpBars = input.int(24, "OTE setup expires after (chart bars)", minval = 3, group = G_M)
+
+const string G_E = "Entry rules"
+allowEq  = input.bool(true, "Allow EQ (0.5) entries when a PD array sits there", group = G_E)
+useFVG   = input.bool(true, "FVG", inline = "pd", group = G_E)
+useIFVG  = input.bool(true, "iFVG", inline = "pd", group = G_E)
+useOB    = input.bool(true, "OB", inline = "pd", group = G_E)
+useBB    = input.bool(true, "BB", inline = "pd", group = G_E)
+touchWin = input.int(5, "RSI trigger within (bars) of the zone touch", minval = 1, group = G_E)
+pivLen   = input.int(3, "Swing strength", minval = 2, group = G_E)
+slBuf    = input.int(4, "Stop buffer (ticks)", minval = 0, group = G_E)
+
+const string G_R = "RSI profiles (match Auto RSI)"
+ultimate = input.string("Ultimate (augmented)", "Formula", options = ["Ultimate (augmented)", "Classic RSI"], group = G_R) == "Ultimate (augmented)"
+bLen = input.int(14, "BIAS length / signal", inline = "b", group = G_R)
+bSig = input.int(9, "", inline = "b", group = G_R)
+sLen = input.int(10, "SETUP length / signal", inline = "s", group = G_R)
+sSig = input.int(7, "", inline = "s", group = G_R)
+eLen = input.int(8, "ENTRY length / signal", inline = "e", group = G_R)
+eSig = input.int(5, "", inline = "e", group = G_R)
+
+upC = #089981
+dnC = #f23645
+txC = #D1D4DC
+dmC = #787B86
+bgC = #0F1117
+
+// ───────── Helpers ─────────
+lenFor(int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
+sigFor(int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
+
+tfName(int sec) =>
+    sec < 60 ? str.tostring(sec) + "s" :
+     sec < 3600 ? str.tostring(math.round(sec / 60)) + "m" :
+     sec < 86400 ? str.tostring(math.round(sec / 3600)) + "H" :
+     sec < 604800 ? str.tostring(math.round(sec / 86400)) + "D" : "W"
+
+aRsi(float s, int len, bool ult) =>
+    float hi   = ta.highest(s, len)
+    float lo   = ta.lowest(s, len)
+    float rng  = hi - lo
+    float d    = s - s[1]
+    float aug  = hi > hi[1] ? rng : lo < lo[1] ? -rng : d
+    float diff = ult ? aug : d
+    float num  = ta.rma(diff, len)
+    float den  = ta.rma(math.abs(diff), len)
+    den == 0 ? 50.0 : num / den * 50 + 50
+
+// ───────── Timeframe switching ─────────
+int    chartSec = timeframe.in_seconds()
+string autoTF   = chartSec <= 60 ? "15" : chartSec <= 300 ? "60" : chartSec <= 900 ? "240" : "D"
+string crtTF    = crtMode == "Auto" ? autoTF : crtMode
+int    crtSec   = timeframe.in_seconds(crtTF)
+int    htfBars  = math.max(1, math.round(crtSec / chartSec))
+int    expBars  = htfBars * expCandles
+
+// ───────── 1. 4H bias (closed 4H candles) ─────────
+f4h() =>
+    float r  = aRsi(close, bLen, ultimate)
+    float ph = ta.pivothigh(high, 3, 3)
+    float pl = ta.pivotlow(low, 3, 3)
+    var float h1 = na
+    var float h2 = na
+    var float l1 = na
+    var float l2 = na
+    if not na(ph)
+        h2 := h1
+        h1 := ph
+    if not na(pl)
+        l2 := l1
+        l1 := pl
+    int   st  = not na(l2) and l1 > l2 and close > l1 ? 1 : not na(h2) and h1 < h2 and close < h1 ? -1 : 0
+    float mid = (h1 + l1) / 2
+    [r[1], st[1], mid[1]]
+
+[r4, st4, mid4] = request.security(syminfo.tickerid, "240", f4h(), lookahead = barmerge.lookahead_on)
+bool biasL = r4 > 50 and st4 != -1
+bool biasS = r4 < 50 and st4 != 1
+
+
+// ───────── 2. CRT candles (closed candles on the CRT timeframe) ─────────
+[cH2, cL2, cH1, cL1, cO1, cC1, cT1] = request.security(syminfo.tickerid, crtTF, [high[2], low[2], high[1], low[1], open[1], close[1], time[1]], lookahead = barmerge.lookahead_on)
+bool newCrt  = cT1 != cT1[1]
+bool bullCRT = newCrt and cL1 < cL2 and cC1 > cL2 and cC1 < cH2
+bool bearCRT = newCrt and cH1 > cH2 and cC1 < cH2 and cC1 > cL2
+
+// ───────── 4. Chart-timeframe RSI trigger (the Auto RSI dot) ─────────
+float cR     = aRsi(close, lenFor(chartSec), ultimate)
+float cS     = ta.ema(cR, sigFor(chartSec))
+bool  trigUp = ta.crossover(cR, cS) and cR < 50
+bool  trigDn = ta.crossunder(cR, cS) and cR > 50
+
+// ───────── Chart structure and FVGs ─────────
+float cph = ta.pivothigh(high, pivLen, pivLen)
+float cpl = ta.pivotlow(low, pivLen, pivLen)
+var float lastPH = na
+var float lastPL = na
+if not na(cph)
+    lastPH := cph
+if not na(cpl)
+    lastPL := cpl
+
+bool bullFvgNow = low > high[2] and close[1] > open[1]
+bool bearFvgNow = high < low[2] and close[1] < open[1]
+var float lastBullFvgT = na
+var float lastBullFvgB = na
+var float lastBearFvgT = na
+var float lastBearFvgB = na
+var int   lastBullFvgBar = na
+var int   lastBearFvgBar = na
+if bullFvgNow
+    lastBullFvgT   := low
+    lastBullFvgB   := high[2]
+    lastBullFvgBar := bar_index
+if bearFvgNow
+    lastBearFvgT   := low[2]
+    lastBearFvgB   := high
+    lastBearFvgBar := bar_index
+
+// ───────── Setup state ─────────
+type Setup
+    bool   act     = false
+    float  rH      = na
+    float  rL      = na
+    float  sweep   = na
+    float  target  = na
+    int    actBar  = na
+    float  mss     = na
+    bool   mssDone = false
+    float  leg     = na
+    float  fT      = na
+    float  fB      = na
+    float  iT      = na
+    float  iB      = na
+    float  oT      = na
+    float  oB      = na
+    float  bT      = na
+    float  bB      = na
+    float  o618    = na
+    float  o786    = na
+    float  eq      = na
+    float  zT      = na
+    float  zB      = na
+    string zName   = ""
+    int    touch   = na
+    bool   traded  = false
+
+ovl(float zt, float zb, float hi, float lo) => not na(zt) and not na(zb) and zt >= lo and zb <= hi
+
+activate(Setup s, int d, float rH, float rL, float swp, float mssLvl, float sfT, float sfB, int sfBar, float soT, float soB, int soBar, int htfB) =>
+    s.act     := true
+    s.rH      := rH
+    s.rL      := rL
+    s.sweep   := swp
+    s.target  := d == 1 ? rH : rL
+    s.actBar  := bar_index
+    s.mss     := mssLvl
+    s.mssDone := false
+    s.leg     := d == 1 ? high : low
+    s.fT      := na
+    s.fB      := na
+    s.iT      := na
+    s.iB      := na
+    s.oT      := na
+    s.oB      := na
+    s.bT      := na
+    s.bB      := na
+    s.zT      := na
+    s.zB      := na
+    s.zName   := ""
+    s.touch   := na
+    s.traded  := false
+    // an FVG left by the reversal inside the sweep candle counts
+    if not na(sfBar) and bar_index - sfBar <= htfB and (d == 1 ? sfB > swp : sfT < swp)
+        s.fT := sfT
+        s.fB := sfB
+    // an opposite FVG already closed through inside the sweep candle counts as an iFVG
+    if not na(soBar) and bar_index - soBar <= htfB * 3 and (d == 1 ? close > soT : close < soB)
+        s.iT := soT
+        s.iB := soB
+
+step(Setup s, int d, bool fvgNow, float nfT, float nfB, float oppT, float oppB, int oppBar, int htfB, int expB, bool requireOte) =>
+    if s.act
+        s.leg := d == 1 ? math.max(s.leg, high) : math.min(s.leg, low)
+        // FVG in the setup direction
+        if fvgNow
+            s.fT := nfT
+            s.fB := nfB
+        if not na(s.fT) and (d == 1 ? close < s.fB : close > s.fT)
+            s.fT := na
+            s.fB := na
+        // iFVG: an opposite FVG that price closed through
+        bool oppRecent = not na(oppBar) and bar_index - oppBar <= htfB * 3
+        if oppRecent and (d == 1 ? (close > oppT and close[1] <= oppT) : (close < oppB and close[1] >= oppB))
+            s.iT := oppT
+            s.iB := oppB
+        // structure break → find OB and BB around the swept extreme
+        if not s.mssDone and (d == 1 ? close > s.mss : close < s.mss)
+            s.mssDone := true
+            int lookN = math.min(400, math.min(bar_index, bar_index - s.actBar + htfB + 2))
+            int kx = 0
+            float ext = d == 1 ? low : high
+            for k = 0 to lookN
+                float v = d == 1 ? low[k] : high[k]
+                if (d == 1 ? v < ext : v > ext)
+                    ext := v
+                    kx := k
+            int lim1 = math.min(kx + 5, bar_index)
+            for k = kx to lim1
+                if (d == 1 ? close[k] < open[k] : close[k] > open[k])
+                    s.oT := high[k]
+                    s.oB := low[k]
+                    break
+            int lim2 = math.min(kx + 30, bar_index)
+            if lim2 > kx
+                for k = kx + 1 to lim2
+                    if (d == 1 ? close[k] > open[k] : close[k] < open[k])
+                        s.bT := high[k]
+                        s.bB := low[k]
+                        break
+            if not na(s.bT) and not (d == 1 ? close > s.bT : close < s.bB)
+                s.bT := na
+                s.bB := na
+        // OTE on the reversal leg (sweep extreme → leg extreme)
+        float rng = math.abs(s.leg - s.sweep)
+        s.o618 := s.leg - d * 0.618 * rng
+        s.o786 := s.leg - d * 0.786 * rng
+        s.eq   := s.leg - d * 0.5 * rng
+        float zHi = requireOte ? (d == 1 ? (allowEq ? s.eq : s.o618) : s.o786) : math.max(s.leg, s.sweep)
+        float zLo = requireOte ? (d == 1 ? s.o786 : (allowEq ? s.eq : s.o618)) : math.min(s.leg, s.sweep)
+        s.zT    := na
+        s.zB    := na
+        s.zName := ""
+        if s.mssDone
+            if useFVG and ovl(s.fT, s.fB, zHi, zLo)
+                s.zT    := s.fT
+                s.zB    := s.fB
+                s.zName := "FVG"
+            else if useIFVG and ovl(s.iT, s.iB, zHi, zLo)
+                s.zT    := s.iT
+                s.zB    := s.iB
+                s.zName := "iFVG"
+            else if useOB and ovl(s.oT, s.oB, zHi, zLo)
+                s.zT    := s.oT
+                s.zB    := s.oB
+                s.zName := "OB"
+            else if useBB and ovl(s.bT, s.bB, zHi, zLo)
+                s.zT    := s.bT
+                s.zB    := s.bB
+                s.zName := "BB"
+        // price wicks into the zone/OTE overlap
+        if not na(s.zT)
+            bool hit = d == 1 ? (low <= math.min(s.zT, zHi) and low > s.sweep) : (high >= math.max(s.zB, zLo) and high < s.sweep)
+            if hit
+                s.touch := bar_index
+        // setup ends: stop level broken, target reached, or expired
+        if (d == 1 ? close < s.sweep : close > s.sweep) or (not na(s.target) and (d == 1 ? high >= s.target : low <= s.target)) or bar_index - s.actBar > expB
+            s.act := false
+
+
+var Setup bS = Setup.new()
+var Setup sS = Setup.new()
+bool useCRT  = mode != "OTE only"
+bool needOTE = mode != "CRT only"
+
+// ── CRT setups ──
+if useCRT and bullCRT
+    float bodyHi = math.max(cO1, cC1)
+    float m = not na(lastPH) and lastPH > close and lastPH < cH2 ? lastPH : bodyHi > close ? bodyHi : (cC1 + cH2) / 2
+    activate(bS, 1, cH2, cL2, cL1, m, lastBullFvgT, lastBullFvgB, lastBullFvgBar, lastBearFvgT, lastBearFvgB, lastBearFvgBar, htfBars)
+if useCRT and bearCRT
+    float bodyLo = math.min(cO1, cC1)
+    float m = not na(lastPL) and lastPL < close and lastPL > cL2 ? lastPL : bodyLo < close ? bodyLo : (cC1 + cL2) / 2
+    activate(sS, -1, cH2, cL2, cH1, m, lastBearFvgT, lastBearFvgB, lastBearFvgBar, lastBullFvgT, lastBullFvgB, lastBullFvgBar, htfBars)
+
+// ── OTE-only setups: a chart structure break in the bias direction starts a leg ──
+float anchorLo = ta.lowest(low, 20)
+float anchorHi = ta.highest(high, 20)
+bool  mssUp = not na(lastPH) and ta.crossover(close, lastPH)
+bool  mssDn = not na(lastPL) and ta.crossunder(close, lastPL)
+if not useCRT and mssUp and (not useBias or biasL) and (not bS.act or bS.traded)
+    float a = not na(lastPL) and lastPL < close ? math.min(lastPL, anchorLo) : anchorLo
+    activate(bS, 1, na, na, a, lastPH, lastBullFvgT, lastBullFvgB, lastBullFvgBar, lastBearFvgT, lastBearFvgB, lastBearFvgBar, 20)
+    bS.target := na
+    bS.actBar := bar_index
+if not useCRT and mssDn and (not useBias or biasS) and (not sS.act or sS.traded)
+    float a = not na(lastPH) and lastPH > close ? math.max(lastPH, anchorHi) : anchorHi
+    activate(sS, -1, na, na, a, lastPL, lastBearFvgT, lastBearFvgB, lastBearFvgBar, lastBullFvgT, lastBullFvgB, lastBullFvgBar, 20)
+    sS.target := na
+    sS.actBar := bar_index
+
+int expUse = useCRT ? expBars : oteExpBars
+int lookB  = useCRT ? htfBars : 20
+step(bS, 1, bullFvgNow, low, high[2], lastBearFvgT, lastBearFvgB, lastBearFvgBar, lookB, expUse, needOTE)
+step(sS, -1, bearFvgNow, low[2], high, lastBullFvgT, lastBullFvgB, lastBullFvgBar, lookB, expUse, needOTE)
+
+bool L3b = bS.act and bS.mssDone and not na(bS.zT) and bar_index - bS.touch <= touchWin
+bool S3b = sS.act and sS.mssDone and not na(sS.zT) and bar_index - sS.touch <= touchWin
+bool inTest = time >= fromDate
+bool flat = strategy.position_size == 0
+
+bool longSig  = inTest and flat and barstate.isconfirmed and (not useBias or biasL) and L3b and not bS.traded and trigUp
+bool shortSig = inTest and flat and barstate.isconfirmed and (not useBias or biasS) and S3b and not sS.traded and trigDn
+
+var float tradeRisk = na
+var int   entryTime = na
+
+if longSig
+    float e  = close
+    float sl = bS.sweep - slBuf * syminfo.mintick
+    float tp = useCRT ? bS.target : bS.leg
+    float rk = e - sl
+    if rk > 0 and tp > e and (tp - e) / rk >= minRR
+        strategy.entry("L", strategy.long, comment = str.tostring(rk))
+        strategy.exit("Lx", "L", stop = sl, limit = tp)
+        tradeRisk := rk
+        entryTime := time_close
+        label.new(bar_index, low, "L " + bS.zName, yloc = yloc.belowbar, style = label.style_label_up, color = upC, textcolor = color.white, size = size.tiny)
+    bS.traded := true
+if shortSig
+    float e  = close
+    float sl = sS.sweep + slBuf * syminfo.mintick
+    float tp = useCRT ? sS.target : sS.leg
+    float rk = sl - e
+    if rk > 0 and tp < e and (e - tp) / rk >= minRR
+        strategy.entry("S", strategy.short, comment = str.tostring(rk))
+        strategy.exit("Sx", "S", stop = sl, limit = tp)
+        tradeRisk := rk
+        entryTime := time_close
+        label.new(bar_index, high, "S " + sS.zName, yloc = yloc.abovebar, style = label.style_label_down, color = dnC, textcolor = color.white, size = size.tiny)
+    sS.traded := true
+
+// time stop
+if strategy.position_size != 0 and timeStop > 0 and not na(entryTime) and time_close - entryTime >= timeStop * 60000
+    strategy.close_all(comment = "time")
+
+// ── R statistics from closed trades ──
+var table rt = table.new(position.top_right, 2, 9, bgcolor = bgC, frame_color = color.new(dmC, 60), frame_width = 1, border_color = color.new(dmC, 80), border_width = 1)
+if barstate.islastconfirmedhistory or barstate.islast
+    int   n = strategy.closedtrades
+    int   wins = 0
+    float sumW = 0.0
+    float sumL = 0.0
+    int   losses = 0
+    float sumR = 0.0
+    float pv = syminfo.pointvalue
+    for i = 0 to math.max(n - 1, 0)
+        if n == 0
+            break
+        float rk = str.tonumber(strategy.closedtrades.entry_comment(i))
+        int   q  = strategy.closedtrades.size(i)
+        float pts = (strategy.closedtrades.exit_price(i) - strategy.closedtrades.entry_price(i)) * (q > 0 ? 1 : -1)
+        float r = na(rk) or rk == 0 ? na : pts / rk
+        if not na(r)
+            sumR += r
+            if r > 0
+                wins += 1
+                sumW += r
+            else
+                losses += 1
+                sumL += r
+    int   m  = wins + losses
+    float wr = m > 0 ? wins * 100.0 / m : 0.0
+    float aw = wins > 0 ? sumW / wins : 0.0
+    float al = losses > 0 ? sumL / losses : 0.0
+    float ex = m > 0 ? sumR / m : 0.0
+    table.cell(rt, 0, 0, mode, text_color = txC, text_size = size.small)
+    table.cell(rt, 1, 0, "CRT " + tfName(crtSec) + " · chart " + tfName(chartSec), text_color = dmC, text_size = size.small)
+    table.cell(rt, 0, 1, "Trades", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 1, str.tostring(m), text_color = txC, text_size = size.small)
+    table.cell(rt, 0, 2, "Win rate", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 2, str.tostring(wr, "#.0") + "%", text_color = wr >= 50 ? upC : dnC, text_size = size.small)
+    table.cell(rt, 0, 3, "Avg win (R)", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 3, str.tostring(aw, "#.00"), text_color = upC, text_size = size.small)
+    table.cell(rt, 0, 4, "Avg loss (R)", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 4, str.tostring(al, "#.00"), text_color = dnC, text_size = size.small)
+    table.cell(rt, 0, 5, "Realized RR (avg win ÷ avg loss)", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 5, al != 0 ? str.tostring(aw / math.abs(al), "#.00") : "—", text_color = txC, text_size = size.small)
+    table.cell(rt, 0, 6, "Expectancy (R per trade)", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 6, str.tostring(ex, "+#.00;-#.00"), text_color = ex > 0 ? upC : dnC, text_size = size.small)
+    table.cell(rt, 0, 7, "Total R", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 7, str.tostring(sumR, "+#.0;-#.0"), text_color = sumR > 0 ? upC : dnC, text_size = size.small)
+    table.cell(rt, 0, 8, "From", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 8, str.format_time(fromDate, "yyyy-MM-dd"), text_color = dmC, text_size = size.small)
