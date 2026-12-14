@@ -38,7 +38,7 @@ const string G_TR = "Entries"
 showSig = input.bool(true, "Show entries with risk/reward box", group = G_TR)
 tpPick  = input.string("EX2 (range open)", "Target", options = ["EX1 (50%)", "EX2 (range open)", "EXIT3 (opposite side)"], group = G_TR)
 slBuf   = input.int(4, "Stop buffer beyond the sweep (ticks)", minval = 0, group = G_TR)
-keepN   = input.int(4, "Keep last N entries drawn", minval = 1, maxval = 20, group = G_TR)
+keepN   = input.int(3, "Keep last N entries drawn", minval = 1, maxval = 20, group = G_TR)
 minRR   = input.float(1.0, "Skip entries with planned reward below (R)", minval = 0, step = 0.1, group = G_TR)
 
 const string G_PD = "PD arrays inside the CRT"
@@ -69,6 +69,9 @@ volHi   = input.float(2.0, "Skip above (× average ATR)", minval = 0.5, step = 0
 earlyOn = input.bool(true, "Early alerts from 15s closes (1m–5m charts)", group = G_CF)
 
 const string G_D = "Display"
+clean    = input.string("Clean", "Detail", options = ["Clean", "Full"], group = G_D, tooltip = "Clean: full detail only for the focus CRT (lowest active timeframe), other CRTs as CRH/CRL lines only, the manipulation box on the sweep candle only, one PD array (nearest price), and trade boxes that stop at the exit.") == "Clean"
+focusIn  = input.string("Auto", "Focus timeframe", options = ["Auto", "30m", "1H", "4H"], group = G_D, tooltip = "Auto = the lowest timeframe with an active CRT.")
+tStop    = input.int(20, "Time exit for drawn trades (minutes, 0 = off)", minval = 0, group = G_D, tooltip = "Matches the backtest: a CRT entry that hasn't worked in 20 minutes is closed.")
 showLvls = input.bool(true, "CRH / CRL / exits", group = G_D)
 showBox  = input.bool(true, "Manipulation and SP boxes", group = G_D)
 showProj = input.bool(true, "Project HTF candles to the right", group = G_D)
@@ -378,16 +381,34 @@ early(c60)
 early(c240)
 
 // ───────── Entries with a risk/reward box ─────────
+type Trade
+    int   d
+    float e
+    float sl
+    float tp
+    float rr
+    int   t0
+    bool  open = true
+    box   rB
+    box   sB
+    label lb
+    string txt
+
+var array<Trade> trades = array.new<Trade>()
+
 drawIt(Crt c, int d, float e, float sl, float tp, float rr) =>
-    int x2 = bar_index + 20
-    sigBoxes.push(box.new(bar_index, math.max(e, tp), x2, math.min(e, tp), border_color = color.new(upC, 60), bgcolor = color.new(upC, 85)))
-    sigBoxes.push(box.new(bar_index, math.max(e, sl), x2, math.min(e, sl), border_color = color.new(dnC, 60), bgcolor = color.new(dnC, 85)))
+    int x2 = clean ? bar_index + 1 : bar_index + 20
+    box rb = box.new(bar_index, math.max(e, tp), x2, math.min(e, tp), border_color = color.new(upC, 60), bgcolor = color.new(upC, 85))
+    box sb = box.new(bar_index, math.max(e, sl), x2, math.min(e, sl), border_color = color.new(dnC, 60), bgcolor = color.new(dnC, 85))
     string tags = (c.smt ? " · SMT" : "") + (c.absOk ? " · ABS" : "") + (c.flip ? " · Δ" : "")
-    sigLabels.push(label.new(bar_index, e, (d == -1 ? "▼ " : "▲ ") + c.name + " CRT · " + str.tostring(rr, "0.0") + "R" + tags, yloc = d == -1 ? yloc.abovebar : yloc.belowbar, style = d == -1 ? label.style_label_down : label.style_label_up, color = d == -1 ? dnC : upC, textcolor = color.white, size = size.small))
-    while sigBoxes.size() > keepN * 2
-        box.delete(sigBoxes.shift())
-    while sigLabels.size() > keepN
-        label.delete(sigLabels.shift())
+    string txt  = (d == -1 ? "▼ " : "▲ ") + c.name + " CRT · " + str.tostring(rr, "0.0") + "R" + tags
+    label lb = label.new(bar_index, e, txt, yloc = d == -1 ? yloc.abovebar : yloc.belowbar, style = d == -1 ? label.style_label_down : label.style_label_up, color = d == -1 ? dnC : upC, textcolor = color.white, size = clean ? size.tiny : size.small)
+    trades.push(Trade.new(d, e, sl, tp, rr, time, true, rb, sb, lb, txt))
+    while trades.size() > keepN
+        Trade o = trades.shift()
+        box.delete(o.rB)
+        box.delete(o.sB)
+        label.delete(o.lb)
     alert(syminfo.ticker + (d == -1 ? " SHORT " : " LONG ") + c.name + " CRT" + tags + " @ " + str.tostring(e, format.mintick) + " | SL " + str.tostring(sl, format.mintick) + " | TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
 drawEntry(Crt c) =>
@@ -402,6 +423,23 @@ drawEntry(Crt c) =>
     float rr = math.abs(e - sl) > 0 ? math.abs(tp - e) / math.abs(e - sl) : na
     if not na(rr) and rr >= minRR
         drawIt(c, d, e, sl, tp, rr)
+
+// close drawn trades at target / stop / time exit and stamp the result
+if clean and trades.size() > 0
+    for t in trades
+        if t.open
+            bool hitT = t.d == 1 ? high >= t.tp : low <= t.tp
+            bool hitS = t.d == 1 ? low <= t.sl : high >= t.sl
+            bool hitX = tStop > 0 and time_close - t.t0 >= tStop * 60000
+            if time > t.t0 and (hitS or hitT or hitX)
+                t.open := false
+                float risk = math.abs(t.e - t.sl)
+                float r = hitS ? -1.0 : hitT ? t.rr : (t.d == 1 ? close - t.e : t.e - close) / risk
+                string mk = hitS ? "✗ " : hitT ? "✓ " : "⏱ "
+                t.lb.set_text(mk + t.txt + "  →  " + str.tostring(r, "+0.0;-0.0") + "R")
+                t.lb.set_color(r > 0 ? upC : r < 0 ? dnC : color.gray)
+            box.set_right(t.rB, bar_index)
+            box.set_right(t.sB, bar_index)
 
 if showSig and f30
     drawEntry(c30)
@@ -421,8 +459,15 @@ lvl(float y, int x1, int x2, color col, string sty, string txt) =>
     lLines.push(line.new(x1, y, x2, y, xloc = xloc.bar_time, color = col, style = lstyle(sty)))
     lLabels.push(label.new(x2, y, txt, xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
 
-drawCrt(Crt c) =>
-    if c.on and c.dir != 0
+drawCrt(Crt c, bool focus) =>
+    if c.on and c.dir != 0 and clean and not focus
+        // non-focus CRT: just its range edges
+        int x1 = c.swT - c.sec * 1000
+        int x2 = time + projOff * (time - time[1])
+        string arrow = c.dir == -1 ? " ▼" : " ▲"
+        lvl(c.rH, x1, x2, color.new(c.dir == -1 ? dnC : txC, 40), c.sty, "CRH " + c.name + (c.dir == -1 ? arrow : ""))
+        lvl(c.rL, x1, x2, color.new(c.dir == 1 ? upC : txC, 40), c.sty, "CRL " + c.name + (c.dir == 1 ? arrow : ""))
+    else if c.on and c.dir != 0
         color col = c.dir == -1 ? dnC : upC
         int   x1  = c.swT - c.sec * 1000
         int   x2  = time + projOff * (time - time[1])
@@ -433,18 +478,27 @@ drawCrt(Crt c) =>
             lvl((c.rH + c.rL) / 2, x1, x2, txC, "Dotted", "EX1 " + c.name)
             lvl(c.rO, x1, x2, txC, "Dotted", "EX2 " + c.name)
         if showBox
-            lBoxes.push(box.new(c.swT, math.max(c.swX, c.dir == -1 ? c.rH : c.rL), time, math.min(c.swX, c.dir == -1 ? c.rH : c.rL), xloc = xloc.bar_time, border_color = na, bgcolor = manC, text = "Manipulation" + (c.absOk ? " · ABS " + str.tostring(c.absR * 100, "#") + "%" : "") + (c.smt ? " · SMT" : ""), text_size = size.tiny, text_valign = text.align_top, text_color = txC))
+            lBoxes.push(box.new(c.swT, math.max(c.swX, c.dir == -1 ? c.rH : c.rL), clean ? math.min(time, c.swT + c.sec * 1000) : time, math.min(c.swX, c.dir == -1 ? c.rH : c.rL), xloc = xloc.bar_time, border_color = na, bgcolor = manC, text = "Manipulation" + (c.absOk ? " · ABS " + str.tostring(c.absR * 100, "#") + "%" : "") + (c.smt ? " · SMT" : ""), text_size = size.tiny, text_valign = text.align_top, text_color = txC))
             if not na(c.obT)
-                lBoxes.push(box.new(c.swT, c.obT, time, c.obB, xloc = xloc.bar_time, border_color = na, bgcolor = c.dir == -1 ? spC : color.new(upC, 70), text = "SP " + c.name, text_size = size.tiny, text_color = col))
+                lBoxes.push(box.new(c.swT, c.obT, clean ? math.min(time, c.swT + c.sec * 1000) : time, c.obB, xloc = xloc.bar_time, border_color = na, bgcolor = c.dir == -1 ? spC : color.new(upC, 70), text = "SP " + c.name, text_size = size.tiny, text_color = col))
             lLines.push(line.new(c.swT, c.trig, time, c.trig, xloc = xloc.bar_time, color = trgC, width = 2))
         if showPD and c.zT.size() > 0
+            int best = 0
+            float bd = 1e10
             for i = 0 to c.zT.size() - 1
+                float dd = math.abs((c.zT.get(i) + c.zB.get(i)) / 2 - close)
+                if dd < bd
+                    bd := dd
+                    best := i
+            for i = 0 to c.zT.size() - 1
+                if clean and i != best
+                    continue
                 string k  = c.zK.get(i)
                 color  zc = k == "FVG" ? fvgC : k == "iFVG" ? ifvgC : bbC
                 float  zt = c.zT.get(i)
                 float  zb = c.zB.get(i)
                 lBoxes.push(box.new(c.zX.get(i), zt, x2, zb, xloc = xloc.bar_time, border_color = color.new(zc, 40), bgcolor = zc, text = k + " " + c.name, text_size = size.tiny, text_halign = text.align_right, text_color = color.new(zc, 0)))
-                if showCE and k != "BB"
+                if showCE and k != "BB" and not clean
                     lLines.push(line.new(c.zX.get(i), (zt + zb) / 2, x2, (zt + zb) / 2, xloc = xloc.bar_time, color = color.new(zc, 20), style = line.style_dotted))
 
 // projected HTF candle (body + wick) at bar-index x
@@ -471,10 +525,18 @@ if barstate.islast
     lLines.clear()
     lBoxes.clear()
     lLabels.clear()
-    drawCrt(c30)
-    drawCrt(c60)
-    drawCrt(c240)
-    if showProj
+    string fc = focusIn != "Auto" ? focusIn : c30.on and c30.dir != 0 ? "30m" : c60.on and c60.dir != 0 ? "1H" : c240.on and c240.dir != 0 ? "4H" : "1H"
+    drawCrt(c30, fc == "30m")
+    drawCrt(c60, fc == "1H")
+    drawCrt(c240, fc == "4H")
+    if showProj and clean
+        if fc == "30m" and on30
+            projTF(c30, 0, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_o0, a_h0, a_l0, a_c0)
+        if fc == "1H" and on60
+            projTF(c60, 0, b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_o0, b_h0, b_l0, b_c0)
+        if fc == "4H" and on240
+            projTF(c240, 0, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_o0, d_h0, d_l0, d_c0)
+    if showProj and not clean
         int col = 0
         if on30
             projTF(c30, col, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_o0, a_h0, a_l0, a_c0)
