@@ -479,7 +479,7 @@ drawCrt(Crt c, bool focus) =>
             lvl(c.rO, x1, x2, txC, "Dotted", "EX2 " + c.name)
         if showBox
             lBoxes.push(box.new(c.swT, math.max(c.swX, c.dir == -1 ? c.rH : c.rL), clean ? math.min(time, c.swT + c.sec * 1000) : time, math.min(c.swX, c.dir == -1 ? c.rH : c.rL), xloc = xloc.bar_time, border_color = na, bgcolor = manC, text = "Manipulation" + (c.absOk ? " · ABS " + str.tostring(c.absR * 100, "#") + "%" : "") + (c.smt ? " · SMT" : ""), text_size = size.tiny, text_valign = text.align_top, text_color = txC))
-            if not na(c.obT)
+            if not na(c.obT) and not clean
                 lBoxes.push(box.new(c.swT, c.obT, clean ? math.min(time, c.swT + c.sec * 1000) : time, c.obB, xloc = xloc.bar_time, border_color = na, bgcolor = c.dir == -1 ? spC : color.new(upC, 70), text = "SP " + c.name, text_size = size.tiny, text_color = col))
             lLines.push(line.new(c.swT, c.trig, time, c.trig, xloc = xloc.bar_time, color = trgC, width = 2))
         if showPD and c.zT.size() > 0
