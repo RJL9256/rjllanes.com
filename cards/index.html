@@ -1927,19 +1927,21 @@ const chatCut = () => (state && state.chatClearedAt) || 0;
 const shownChat = () => chatMsgs.filter(m => (m.at || 0) > chatCut());
 const humansAt = st => !!st && st.seats.some(x => x && !x.bot);
 function wipeChat(st, by){ st.chatClearedAt = Date.now(); st.chatClearedBy = by || null; }
-// When the last real player leaves a table, it starts over fresh. Everyone keeps their chips
-// (plus their buy-in count and today's wheel spin, so leaving can't be used to get free chips).
+// When the last real player leaves a table, it starts over fresh. Everyone keeps their chips,
+// XP levels and win streaks (plus their buy-in count and today's wheel spin, so leaving can't be used to get free chips).
 function resetIfEmpty(st, makeBlank){
   if (!st || humansAt(st)) return;
-  const bank = {}, buys = {};
+  const bank = {}, buys = {}, xp = {}, streak = {};
   for (const [id, n] of Object.entries(st.bank || {})) if (!isBot(id)){ bank[id] = n; if (st.buys && st.buys[id] != null) buys[id] = st.buys[id]; }
+  for (const [id, n] of Object.entries(st.xp || {})) if (!isBot(id)) xp[id] = n;
+  for (const [id, n] of Object.entries(st.streak || {})) if (!isBot(id)) streak[id] = n;
   const spun = st.wheel && st.wheel.last && st.wheel.last.day === today() ? st.wheel.last : null;
   const keepChat = { chatClearedAt: st.chatClearedAt, chatClearedBy: st.chatClearedBy };
   const b = makeBlank(); for (const k of Object.keys(st)) delete st[k]; Object.assign(st, b);
-  st.bank = bank; st.buys = buys;
+  st.bank = bank; st.buys = buys; st.xp = xp; st.streak = streak;
   if (spun) st.wheel = { last: spun };
   if (keepChat.chatClearedAt) Object.assign(st, keepChat);
-  addLog(st, null, 'Everyone left, so the table started fresh. Chip counts were kept.');
+  addLog(st, null, 'Everyone left, so the table started fresh. Chips and levels were kept.');
 }
 // after someone leaves: once nobody is left at either table, the chat starts fresh
 async function chatAfterLeave(){
