@@ -300,8 +300,10 @@ if useCRT and bearCRT
 // ── OTE-only setups: a chart structure break in the bias direction starts a leg ──
 float anchorLo = ta.lowest(low, 20)
 float anchorHi = ta.highest(high, 20)
-bool  mssUp = not na(lastPH) and ta.crossover(close, lastPH)
-bool  mssDn = not na(lastPL) and ta.crossunder(close, lastPL)
+bool  xUp   = ta.crossover(close, lastPH)
+bool  xDn   = ta.crossunder(close, lastPL)
+bool  mssUp = not na(lastPH) and xUp
+bool  mssDn = not na(lastPL) and xDn
 if not useCRT and mssUp and (not useBias or biasL) and (not bS.act or bS.traded)
     float a = not na(lastPL) and lastPL < close ? math.min(lastPL, anchorLo) : anchorLo
     activate(bS, 1, na, na, a, lastPH, lastBullFvgT, lastBullFvgB, lastBullFvgBar, lastBearFvgT, lastBearFvgB, lastBearFvgBar, 20)
