@@ -328,6 +328,21 @@ bool flat = strategy.position_size == 0
 bool longSig  = inTest and flat and barstate.isconfirmed and (not useBias or biasL) and L3b and not bS.traded and trigUp
 bool shortSig = inTest and flat and barstate.isconfirmed and (not useBias or biasS) and S3b and not sS.traded and trigDn
 
+var int dAct = 0
+var int dMss = 0
+var int dZone = 0
+var int dTouch = 0
+var int dReady = 0
+var int dSig = 0
+var int dRR = 0
+if inTest
+    dAct   += (bS.act and bS.actBar == bar_index ? 1 : 0) + (sS.act and sS.actBar == bar_index ? 1 : 0)
+    dMss   += (bS.act and bS.mssDone ? 1 : 0) + (sS.act and sS.mssDone ? 1 : 0)
+    dZone  += (bS.act and not na(bS.zT) ? 1 : 0) + (sS.act and not na(sS.zT) ? 1 : 0)
+    dTouch += (bS.act and bS.touch == bar_index ? 1 : 0) + (sS.act and sS.touch == bar_index ? 1 : 0)
+    dReady += (L3b or S3b ? 1 : 0)
+    dSig   += (longSig or shortSig ? 1 : 0)
+
 var float tradeRisk = na
 var int   entryTime = na
 
@@ -341,6 +356,7 @@ if longSig
         strategy.exit("Lx", "L", stop = sl, limit = tp)
         tradeRisk := rk
         entryTime := time_close
+        dRR += 1
         label.new(bar_index, low, "L " + bS.zName, yloc = yloc.belowbar, style = label.style_label_up, color = upC, textcolor = color.white, size = size.tiny)
     bS.traded := true
 if shortSig
@@ -353,6 +369,7 @@ if shortSig
         strategy.exit("Sx", "S", stop = sl, limit = tp)
         tradeRisk := rk
         entryTime := time_close
+        dRR += 1
         label.new(bar_index, high, "S " + sS.zName, yloc = yloc.abovebar, style = label.style_label_down, color = dnC, textcolor = color.white, size = size.tiny)
     sS.traded := true
 
@@ -361,7 +378,7 @@ if strategy.position_size != 0 and timeStop > 0 and not na(entryTime) and time_c
     strategy.close_all(comment = "time")
 
 // ── R statistics from closed trades ──
-var table rt = table.new(position.top_right, 2, 9, bgcolor = bgC, frame_color = color.new(dmC, 60), frame_width = 1, border_color = color.new(dmC, 80), border_width = 1)
+var table rt = table.new(position.top_right, 2, 10, bgcolor = bgC, frame_color = color.new(dmC, 60), frame_width = 1, border_color = color.new(dmC, 80), border_width = 1)
 if barstate.islastconfirmedhistory or barstate.islast
     int   n = strategy.closedtrades
     int   wins = 0
@@ -408,3 +425,5 @@ if barstate.islastconfirmedhistory or barstate.islast
     table.cell(rt, 1, 7, str.tostring(sumR, "+#.0;-#.0"), text_color = sumR > 0 ? upC : dnC, text_size = size.small)
     table.cell(rt, 0, 8, "From", text_color = dmC, text_size = size.small)
     table.cell(rt, 1, 8, str.format_time(fromDate, "yyyy-MM-dd"), text_color = dmC, text_size = size.small)
+    table.cell(rt, 0, 9, "Funnel act/mss/zone/touch/ready/sig/RR", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 9, str.format("{0}/{1}/{2}/{3}/{4}/{5}/{6}", dAct, dMss, dZone, dTouch, dReady, dSig, dRR), text_color = txC, text_size = size.small)
