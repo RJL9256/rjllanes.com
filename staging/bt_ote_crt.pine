@@ -50,8 +50,8 @@ dmC = #787B86
 bgC = #0F1117
 
 // ───────── Helpers ─────────
-lenFor(int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
-sigFor(int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
+lenFor(simple int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
+sigFor(simple int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
 
 tfName(int sec) =>
     sec < 60 ? str.tostring(sec) + "s" :
@@ -372,7 +372,7 @@ if barstate.islastconfirmedhistory or barstate.islast
         if n == 0
             break
         float rk = str.tonumber(strategy.closedtrades.entry_comment(i))
-        int   q  = strategy.closedtrades.size(i)
+        float q  = strategy.closedtrades.size(i)
         float pts = (strategy.closedtrades.exit_price(i) - strategy.closedtrades.entry_price(i)) * (q > 0 ? 1 : -1)
         float r = na(rk) or rk == 0 ? na : pts / rk
         if not na(r)
