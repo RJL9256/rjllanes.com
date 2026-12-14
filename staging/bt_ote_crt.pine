@@ -18,6 +18,12 @@ timeStop = input.int(30, "Time stop (minutes, 0 = off)", minval = 0, group = G_B
 useBias  = input.bool(true, "Require 4H bias", group = G_BT)
 minRR    = input.float(1.0, "Skip trades with planned RR below", minval = 0, step = 0.1, group = G_BT)
 fromDate = input.time(timestamp("2025-01-01"), "Test from", group = G_BT)
+tgtMode  = input.string("Opposite side", "Target", options = ["Opposite side", "Range 50%", "Fixed R"], group = G_BT, tooltip = "CRT target: the other side of the range, the range midpoint (EQ), or a fixed multiple of risk.")
+fixR     = input.float(1.5, "Fixed R target", minval = 0.5, step = 0.25, group = G_BT)
+useSess  = input.bool(false, "Only trade in sessions (New York time)", group = G_BT)
+sessA    = input.session("0930-1130", "Session A", group = G_BT)
+sessB    = input.session("0300-0500", "Session B (set same as A to disable)", group = G_BT)
+useBE    = input.bool(false, "Move stop to breakeven at 1R", group = G_BT)
 
 const string G_M = "Timeframes"
 crtMode    = input.string("Auto", "CRT timeframe", options = ["Auto", "15", "60", "240"], group = G_M, tooltip = "Auto: 15s/1m chart → 15m, 5m chart → 1H, 15m chart → 4H.")
@@ -322,7 +328,8 @@ step(sS, -1, bearFvgNow, low[2], high, lastBullFvgT, lastBullFvgB, lastBullFvgBa
 
 bool L3b = bS.act and bS.mssDone and not na(bS.zT) and bar_index - bS.touch <= touchWin
 bool S3b = sS.act and sS.mssDone and not na(sS.zT) and bar_index - sS.touch <= touchWin
-bool inTest = time >= fromDate
+bool inSess = not useSess or not na(time(timeframe.period, sessA, "America/New_York")) or not na(time(timeframe.period, sessB, "America/New_York"))
+bool inTest = time >= fromDate and inSess
 bool flat = strategy.position_size == 0
 
 bool longSig  = inTest and flat and barstate.isconfirmed and (not useBias or biasL) and L3b and not bS.traded and trigUp
@@ -344,17 +351,21 @@ if inTest
     dSig   += (longSig or shortSig ? 1 : 0)
 
 var float tradeRisk = na
+var float entPx = na
+var float entTp = na
 var int   entryTime = na
 
 if longSig
     float e  = close
     float sl = bS.sweep - slBuf * syminfo.mintick
-    float tp = useCRT ? bS.target : bS.leg
     float rk = e - sl
+    float tp = tgtMode == "Fixed R" ? e + fixR * rk : useCRT ? (tgtMode == "Range 50%" ? (bS.rH + bS.rL) / 2 : bS.target) : bS.leg
     if rk > 0 and tp > e and (tp - e) / rk >= minRR
         strategy.entry("L", strategy.long, comment = str.tostring(rk))
         strategy.exit("Lx", "L", stop = sl, limit = tp)
         tradeRisk := rk
+        entPx := e
+        entTp := tp
         entryTime := time_close
         dRR += 1
         label.new(bar_index, low, "L " + bS.zName, yloc = yloc.belowbar, style = label.style_label_up, color = upC, textcolor = color.white, size = size.tiny)
@@ -362,16 +373,25 @@ if longSig
 if shortSig
     float e  = close
     float sl = sS.sweep + slBuf * syminfo.mintick
-    float tp = useCRT ? sS.target : sS.leg
     float rk = sl - e
+    float tp = tgtMode == "Fixed R" ? e - fixR * rk : useCRT ? (tgtMode == "Range 50%" ? (sS.rH + sS.rL) / 2 : sS.target) : sS.leg
     if rk > 0 and tp < e and (e - tp) / rk >= minRR
         strategy.entry("S", strategy.short, comment = str.tostring(rk))
         strategy.exit("Sx", "S", stop = sl, limit = tp)
         tradeRisk := rk
+        entPx := e
+        entTp := tp
         entryTime := time_close
         dRR += 1
         label.new(bar_index, high, "S " + sS.zName, yloc = yloc.abovebar, style = label.style_label_down, color = dnC, textcolor = color.white, size = size.tiny)
     sS.traded := true
+
+// breakeven at 1R
+if useBE and not na(entPx) and not na(tradeRisk)
+    if strategy.position_size > 0 and high >= entPx + tradeRisk
+        strategy.exit("Lx", "L", stop = entPx, limit = entTp)
+    if strategy.position_size < 0 and low <= entPx - tradeRisk
+        strategy.exit("Sx", "S", stop = entPx, limit = entTp)
 
 // time stop
 if strategy.position_size != 0 and timeStop > 0 and not na(entryTime) and time_close - entryTime >= timeStop * 60000
