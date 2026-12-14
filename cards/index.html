@@ -1094,6 +1094,7 @@ const ACT = {
     maybeCloseVote(st);
     if (st.phase === 'betting') maybeDeal(st);
     if (!humansAt(st) && !humansAt(pstate)) wipeChat(st, null); // the last person out takes the chat with them
+    resetIfEmpty(st, blank);
   },
   bet(st, arg){
     const i = seatOf(st, me); if (i < 0) return 'Take a seat first';
@@ -1271,6 +1272,7 @@ const ACT = {
     if (wasTurn) advance(st);
     else if (st.phase === 'betting') maybeDeal(st);
     if (!isBot(id) && !humansAt(st) && !humansAt(pstate)) wipeChat(st, null);
+    if (!isBot(id)) resetIfEmpty(st, blank);
   },
   move(st, { id, dir }){
     if (!owner) return 'Only the table owner can do that';
@@ -1934,6 +1936,20 @@ const chatCut = () => (state && state.chatClearedAt) || 0;
 const shownChat = () => chatMsgs.filter(m => (m.at || 0) > chatCut());
 const humansAt = st => !!st && st.seats.some(x => x && !x.bot);
 function wipeChat(st, by){ st.chatClearedAt = Date.now(); st.chatClearedBy = by || null; }
+// When the last real player leaves a table, it starts over fresh. Everyone keeps their chips
+// (plus their buy-in count and today's wheel spin, so leaving can't be used to get free chips).
+function resetIfEmpty(st, makeBlank){
+  if (!st || humansAt(st)) return;
+  const bank = {}, buys = {};
+  for (const [id, n] of Object.entries(st.bank || {})) if (!isBot(id)){ bank[id] = n; if (st.buys && st.buys[id] != null) buys[id] = st.buys[id]; }
+  const spun = st.wheel && st.wheel.last && st.wheel.last.day === today() ? st.wheel.last : null;
+  const keepChat = { chatClearedAt: st.chatClearedAt, chatClearedBy: st.chatClearedBy };
+  const b = makeBlank(); for (const k of Object.keys(st)) delete st[k]; Object.assign(st, b);
+  st.bank = bank; st.buys = buys;
+  if (spun) st.wheel = { last: spun };
+  if (keepChat.chatClearedAt) Object.assign(st, keepChat);
+  addLog(st, null, 'Everyone left, so the table started fresh. Chip counts were kept.');
+}
 // after someone leaves: once nobody is left at either table, the chat starts fresh
 async function chatAfterLeave(){
   if (!ref) return;
@@ -2502,7 +2518,7 @@ const PACT = {
     st.seats[i] = { id:me, out:false, missed:0 };
     addLog(st, me, 'sat down');
   },
-  leave(st){ const i = seatOf(st, me); if (i < 0) return; pRemove(st, i); addLog(st, me, 'left the table'); },
+  leave(st){ const i = seatOf(st, me); if (i < 0) return; pRemove(st, i); addLog(st, me, 'left the table'); resetIfEmpty(st, pBlank); },
   sitOut(st){ const s = st.seats[seatOf(st, me)]; if (s){ s.out = true; addLog(st, me, 'is sitting out'); } },
   back(st){ const s = st.seats[seatOf(st, me)]; if (s){ s.out = false; s.missed = 0; addLog(st, me, 'is back'); } },
   deal(st){ if (seatOf(st, me) < 0) return 'Take a seat first'; if (pLive(st.hand)) return 'A hand is already going'; return pStart(st); },
@@ -2557,6 +2573,7 @@ const PACT = {
     if (id === me) return 'Use Leave seat to leave';
     const i = seatOf(st, id); if (i < 0) return;
     pRemove(st, i); addLog(st, id, isBot(id) ? 'left the table' : 'was removed from the table');
+    if (!isBot(id)) resetIfEmpty(st, pBlank);
   },
   move(st, { id, dir }){
     if (!owner) return 'Only the table owner can do that';
