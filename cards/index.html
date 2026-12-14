@@ -106,6 +106,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       const state = d && d.seats ? clean(d) : fresh();
       const out = mutate(state);
       if (out) return out;
+      delete state.chair; // retired feature: clear any leftover from saved tables
       state.updatedAt = Date.now();
       t.set(r, clean(state));
       return null;
@@ -1089,7 +1090,6 @@ const ACT = {
     const s = st.seats[i];
     if (st.phase === 'playing' && s.hands.length) return 'Finish this hand before you leave';
     st.bank[me] += s.bet + (s.side || 0); st.seats[i] = null; addLog(st, me, 'left the table');
-    if (st.chair === me) st.chair = null;
     if (st.vote && st.vote.ballots) delete st.vote.ballots[me];
     maybeCloseVote(st);
     if (st.phase === 'betting') maybeDeal(st);
@@ -1246,20 +1246,10 @@ const ACT = {
   },
   wheel(st, arg){ return wheelAct(st, arg); },
   cancelAsk(st, rid){ st.requests = (st.requests || []).filter(r => !(r.rid === rid && r.from === me)); },
-  chair(st, id){
-    if (!owner) return 'Only the table owner can do that';
-    if (id && seatOf(st, id) < 0) return;
-    const prev = st.chair && seatOf(st, st.chair) >= 0 ? st.chair : null;
-    if (prev === id) return;
-    st.chair = id || null;
-    if (id) addLog(st, id, 'got sent to the Cuck Chair');
-    else if (prev) addLog(st, prev, 'is back at the table');
-  },
   kick(st, id){
     if (!owner) return 'Only the table owner can do that';
     const i = seatOf(st, id); if (i < 0) return;
     if (id === me) return 'Use Leave seat to leave';
-    if (st.chair === id) st.chair = null;
     const s = st.seats[i];
     let refund = s.bet + (s.side || 0);
     if (st.phase === 'playing'){ s.hands.forEach(h => refund += h.bet); refund += s.sideLive || 0; } // unfinished hand is called off, bets returned
@@ -1304,6 +1294,7 @@ function tx(mutate, docRef = ref, fresh = blank){
     const out = mutate(st);
     if (out === SKIP) return out;
     if (out) return out;
+    delete st.chair;
     st.updatedAt = Date.now();
     await docRef.set(st);
     return null;
