@@ -98,8 +98,8 @@ lvlC  = input.color(#9598A1, "Session/PD levels", inline = "c4", group = G_S)
 swC   = input.color(#5D6170, "Swing levels", inline = "c4", group = G_S)
 
 // ════════════════════════════════ helpers ════════════════════════════════
-lenFor(int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
-sigFor(int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
+lenFor(simple int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
+sigFor(simple int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
 obFor(int sec)  => sec >= 3600 ? bOB : sec > 300 ? sOB : eOB
 osFor(int sec)  => sec >= 3600 ? bOS : sec > 300 ? sOS : eOS
 

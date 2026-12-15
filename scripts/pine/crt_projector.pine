@@ -15,6 +15,12 @@ indicator("CRT Projector: 30m · 1H · 4H Candle Range Theory", shorttitle = "CR
 //      iFVG = an opposite gap from the manipulation leg that price closed back through
 //      BB   = the origin of the manipulation leg, broken → breaker
 //    Each one is removed once price closes through it.
+//  • Confirmation (tags on each entry, each can be made required):
+//      ABS = footprint absorption on the sweep (aggressive orders beyond the range that failed)
+//      Δ   = delta flips with the entry bar (TradingView footprint data, Premium+)
+//      SMT = ES / YM did NOT sweep the same side while NQ did
+//    Volatility filter skips entries when ATR is far below or above normal.
+//    Early alerts: on 1m–5m charts, a completed 15s close through the trigger alerts before the bar closes.
 //  • Status panel: "CRT ▲/▼" = active setup, "Waiting" = sweep in progress, "Off" = disabled
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -32,7 +38,17 @@ const string G_TR = "Entries"
 showSig = input.bool(true, "Show entries with risk/reward box", group = G_TR)
 tpPick  = input.string("EX2 (range open)", "Target", options = ["EX1 (50%)", "EX2 (range open)", "EXIT3 (opposite side)"], group = G_TR)
 slBuf   = input.int(4, "Stop buffer beyond the sweep (ticks)", minval = 0, group = G_TR)
-keepN   = input.int(4, "Keep last N entries drawn", minval = 1, maxval = 20, group = G_TR)
+keepN   = input.int(3, "Keep last N entries drawn", minval = 1, maxval = 20, group = G_TR)
+minRR   = input.float(1.5, "Skip entries with planned reward below (R)", minval = 0, step = 0.1, group = G_TR)
+
+const string G_OT = "OTE scalp (pullback into the reversal leg)"
+oteOn   = input.bool(true, "OTE scalp entries", group = G_OT, tooltip = "After a CRT sweep, the reversal leg runs from the sweep extreme to the leg high (long) or low (short). An entry fires when price pulls back into its 0.618 to 0.786 and the chart RSI crosses its signal within the window. Stop beyond the sweep, target the leg extreme.")
+oteShow = input.bool(true, "Draw the OTE band on the focus CRT", group = G_OT)
+oteMin  = input.float(1.0, "Minimum leg size (× ATR)", minval = 0.2, step = 0.1, group = G_OT)
+oteWin  = input.int(5, "RSI trigger within (bars) of the OTE touch", minval = 1, group = G_OT)
+oteTgt  = input.string("Leg extreme (fib 0)", "OTE target", options = ["Leg extreme (fib 0)", "-0.27 extension"], group = G_OT)
+trendOn = input.bool(true, "Tag entries With Trend / Counter Trend (4H)", group = G_OT, tooltip = "A tag, not a filter: filtering CRT entries by the 4H trend lowered results in the 365 day backtest. Counter trend entries are marked for half size.")
+rsiUlt  = input.string("Ultimate (augmented)", "RSI formula", options = ["Ultimate (augmented)", "Classic"], group = G_OT) == "Ultimate (augmented)"
 
 const string G_PD = "PD arrays inside the CRT"
 showPD  = input.bool(true, "Show PD arrays", group = G_PD)
@@ -46,7 +62,25 @@ fvgC    = input.color(color.new(#7E57C2, 75), "FVG", inline = "pc", group = G_PD
 ifvgC   = input.color(color.new(#FF9800, 75), "iFVG", inline = "pc", group = G_PD)
 bbC     = input.color(color.new(#00BCD4, 75), "BB", inline = "pc", group = G_PD)
 
+const string G_CF = "Confirmation"
+useFP   = input.bool(true, "Footprint absorption + delta (Premium)", group = G_CF)
+fpTicks = input.int(4, "Footprint ticks per row", minval = 1, group = G_CF)
+absMin  = input.float(0.05, "Absorption: net delta beyond the range ≥ (× that volume)", minval = 0, step = 0.01, group = G_CF, tooltip = "Short CRT: net aggressive BUYING above CRH that still closed back inside = buyers absorbed/trapped. Long CRT: the mirror below CRL.")
+reqAbs  = input.bool(false, "Require absorption", group = G_CF)
+reqFlip = input.bool(false, "Require delta flip on the entry bar", group = G_CF)
+useSMT  = input.bool(true, "SMT vs other indices", group = G_CF)
+smt1    = input.symbol("CME_MINI:ES1!", "SMT symbol 1", group = G_CF)
+smt2    = input.symbol("CBOT_MINI:YM1!", "SMT symbol 2", group = G_CF)
+reqSMT  = input.bool(false, "Require SMT", group = G_CF)
+useVol  = input.bool(true, "Volatility filter", group = G_CF)
+volLo   = input.float(0.7, "Skip below (× average ATR)", minval = 0, step = 0.05, group = G_CF)
+volHi   = input.float(2.0, "Skip above (× average ATR)", minval = 0.5, step = 0.1, group = G_CF)
+earlyOn = input.bool(true, "Early alerts from 15s closes (1m–5m charts)", group = G_CF)
+
 const string G_D = "Display"
+clean    = input.string("Clean", "Detail", options = ["Clean", "Full"], group = G_D, tooltip = "Clean: full detail only for the focus CRT (lowest active timeframe), other CRTs as CRH/CRL lines only, the manipulation box on the sweep candle only, one PD array (nearest price), and trade boxes that stop at the exit.") == "Clean"
+focusIn  = input.string("Auto", "Focus timeframe", options = ["Auto", "30m", "1H", "4H"], group = G_D, tooltip = "Auto = the lowest timeframe with an active CRT.")
+tStop    = input.int(20, "Time exit for drawn trades (minutes, 0 = off)", minval = 0, group = G_D, tooltip = "Matches the backtest: a CRT entry that hasn't worked in 20 minutes is closed.")
 showLvls = input.bool(true, "CRH / CRL / exits", group = G_D)
 showBox  = input.bool(true, "Manipulation and SP boxes", group = G_D)
 showProj = input.bool(true, "Project HTF candles to the right", group = G_D)
@@ -90,6 +124,20 @@ type Crt
     float  bbT     = na
     float  bbB     = na
     int    bbX     = na
+    float  aD      = 0.0
+    float  aV      = 0.0
+    float  bD      = 0.0
+    float  bV      = 0.0
+    bool   absOk   = false
+    bool   smt     = false
+    bool   flip    = false
+    float  absR    = na
+    bool   earlyHit = false
+    float  legX    = na
+    int    oteTouch = na
+    bool   oteFired = false
+    string oteSt   = ""
+    string oteNote = ""
 
 newCrt(string n, int sec) =>
     Crt.new(n, sec, zT = array.new<float>(), zB = array.new<float>(), zK = array.new<string>(), zX = array.new<int>(), cT = array.new<float>(), cB = array.new<float>(), cX = array.new<int>())
@@ -118,14 +166,29 @@ var array<box>   sigBoxes  = array.new<box>()
 var array<label> sigLabels = array.new<label>()
 
 // Process one timeframe every bar
-proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1, float c1, int t1, float h0, float l0, float cl0) =>
+proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1, float c1, int t1, float h0, float l0, float cl0, float pD, float pV, bool sBear, bool sBull, bool vOK, float atr, bool rUp, bool rDn) =>
     bool fire = false
+    bool ofire = false
     if c.on
         bool newHtf = t1 != t1[1]
         if newHtf
             bool bear = h1 > h2 and c1 < h2 and c1 > l2
             bool bull = l1 < l2 and c1 > l2 and c1 < h2
+            // footprint totals of the sweep candle beyond the range (collected while it formed)
+            float swAD = c.aD
+            float swAV = c.aV
+            float swBD = c.bD
+            float swBV = c.bV
+            c.aD := 0.0
+            c.aV := 0.0
+            c.bD := 0.0
+            c.bV := 0.0
             if bear or bull
+                c.absR  := bear ? (swAV > 0 ? swAD / swAV : na) : (swBV > 0 ? swBD / swBV : na)
+                c.absOk   := useFP and not na(c.absR) and (bear ? c.absR >= absMin : c.absR <= -absMin)
+                c.smt   := useSMT and (bear ? sBear : sBull)
+                c.flip  := false
+                c.earlyHit := false
                 c.dir   := bear ? -1 : 1
                 c.rH    := h2
                 c.rL    := l2
@@ -134,6 +197,10 @@ proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1
                 c.swT   := t1
                 c.setT  := time
                 c.fired := false
+                c.legX  := c1
+                c.oteTouch := na
+                c.oteFired := false
+                c.oteNote := ""
                 c.obT   := na
                 c.obB   := na
                 // find the sweep extreme inside the sweep candle on the chart
@@ -210,6 +277,14 @@ proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1
                             c.bbB := low[k]
                             c.bbX := time[k]
                             break
+        // collect footprint delta/volume traded beyond the previous candle's range
+        if not na(pD)
+            if high > h1
+                c.aD += pD
+                c.aV += pV
+            if low < l1
+                c.bD += pD
+                c.bV += pV
         // live: is the current HTF candle sweeping the previous one?
         c.waiting := c.dir == 0 and ((h0 > h1 and cl0 < h1) or (l0 < l1 and cl0 > l1))
         if c.dir != 0
@@ -242,17 +317,34 @@ proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1
                         c.zB.remove(i)
                         c.zK.remove(i)
                         c.zX.remove(i)
+            // OTE scalp: pullback into 0.618 to 0.786 of the reversal leg, then the RSI trigger
+            c.legX := c.dir == 1 ? math.max(nz(c.legX, high), high) : math.min(nz(c.legX, low), low)
+            float rngL  = math.abs(c.legX - c.swX)
+            bool  legOk = rngL >= oteMin * atr and not na(c.trig) and (c.dir == 1 ? c.legX > c.trig : c.legX < c.trig)
+            c.oteSt := c.oteFired ? "OTE " + c.oteNote : not legOk ? "OTE no leg " + str.tostring(c.legX, format.mintick) + "/" + str.tostring(c.swX, format.mintick) + "/" + str.tostring(c.trig, format.mintick) : not na(c.oteTouch) ? "OTE touched" : "OTE armed"
+            if oteOn and legOk and not c.oteFired
+                float o618 = c.legX - c.dir * 0.618 * rngL
+                float o786 = c.legX - c.dir * 0.786 * rngL
+                if c.dir == 1 ? (low <= o618 and low > c.swX) : (high >= o618 and high < c.swX)
+                    c.oteTouch := bar_index
+                bool trgOk = c.dir == 1 ? rUp : rDn
+                if barstate.isconfirmed and not na(c.oteTouch) and bar_index - c.oteTouch <= oteWin and trgOk and vOK and (c.dir == 1 ? close > o786 : close < o786)
+                    c.oteFired := true
+                    ofire := true
             float tp3 = c.dir == -1 ? c.rL : c.rH
             bool stopHit = c.dir == -1 ? high > c.swX : low < c.swX
             bool tgtHit  = c.dir == -1 ? low <= tp3 : high >= tp3
             bool expired = time - c.setT > expK * c.sec * 1000
             // entry: close back through the SP trigger
-            if not c.fired and barstate.isconfirmed and not na(c.trig) and (c.dir == -1 ? close < c.trig : close > c.trig) and not stopHit
+            bool flipNow = not na(pD) and (c.dir == -1 ? pD < 0 : pD > 0)
+            bool gates   = vOK and (not reqAbs or c.absOk) and (not reqSMT or c.smt) and (not reqFlip or flipNow)
+            if not c.fired and barstate.isconfirmed and not na(c.trig) and (c.dir == -1 ? close < c.trig : close > c.trig) and not stopHit and gates
                 c.fired := true
+                c.flip  := flipNow
                 fire := true
             if stopHit or tgtHit or expired
                 c.dir := 0
-    fire
+    [fire, ofire]
 
 var Crt c30  = newCrt("30m", 1800)
 var Crt c60  = newCrt("1H", 3600)
@@ -272,11 +364,125 @@ c240.sty := st240
 [d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_t1] = request.security(syminfo.tickerid, "240", [open[2], high[2], low[2], close[2], open[1], high[1], low[1], close[1], time[1]], lookahead = barmerge.lookahead_on)
 [d_o0, d_h0, d_l0, d_c0] = request.security(syminfo.tickerid, "240", [open, high, low, close])
 
-bool f30  = proc(c30, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_t1, a_h0, a_l0, a_c0)
-bool f60  = proc(c60, b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_t1, b_h0, b_l0, b_c0)
-bool f240 = proc(c240, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_t1, d_h0, d_l0, d_c0)
+// ───────── Footprint (one request per script) ─────────
+footprint fp = request.footprint(fpTicks, 70, 300)
+float fpD = useFP and not na(fp) ? fp.delta() : na
+float fpV = useFP and not na(fp) ? fp.buy_volume() + fp.sell_volume() : na
+bool  fpOk = not na(fpD)
+
+// ───────── SMT: did ES / YM sweep the same side of their own range? ─────────
+smtPair(string sym, string tf) =>
+    [h2, l2, h1, l1] = request.security(sym, tf, [high[2], low[2], high[1], low[1]], lookahead = barmerge.lookahead_on)
+    [h1 > h2, l1 < l2]
+[e30u, e30d]   = smtPair(smt1, "30")
+[y30u, y30d]   = smtPair(smt2, "30")
+[e60u, e60d]   = smtPair(smt1, "60")
+[y60u, y60d]   = smtPair(smt2, "60")
+[e240u, e240d] = smtPair(smt1, "240")
+[y240u, y240d] = smtPair(smt2, "240")
+// short SMT: NQ swept the high but at least one other index did not
+bool s30Bear  = not e30u or not y30u
+bool s30Bull  = not e30d or not y30d
+bool s60Bear  = not e60u or not y60u
+bool s60Bull  = not e60d or not y60d
+bool s240Bear = not e240u or not y240u
+bool s240Bull = not e240d or not y240d
+
+// ───────── Volatility ─────────
+float atrN  = ta.atr(14)
+float atrB  = ta.sma(atrN, 100)
+float vRat  = atrB > 0 ? atrN / atrB : 1.0
+bool  volOK = not useVol or (vRat >= volLo and vRat <= volHi)
+
+// ───────── RSI trigger (Auto RSI profiles) and the 4H trend ─────────
+aRsi(float src, simple int len, bool ult) =>
+    float hi   = ta.highest(src, len)
+    float lo   = ta.lowest(src, len)
+    float rng  = hi - lo
+    float d    = src - src[1]
+    float aug  = hi > hi[1] ? rng : lo < lo[1] ? -rng : d
+    float diff = ult ? aug : d
+    float num  = ta.rma(diff, len)
+    float den  = ta.rma(math.abs(diff), len)
+    den == 0 ? 50.0 : num / den * 50 + 50
+int chSec = timeframe.in_seconds()
+lenFor(simple int sec) => sec >= 3600 ? 14 : sec > 300 ? 10 : 8
+sigFor(simple int sec) => sec >= 3600 ? 9 : sec > 300 ? 7 : 5
+float cR  = aRsi(close, lenFor(chSec), rsiUlt)
+float cS  = ta.ema(cR, sigFor(chSec))
+bool  rUp = ta.crossover(cR, cS)
+bool  rDn = ta.crossunder(cR, cS)
+f4h() =>
+    float r  = aRsi(close, 14, rsiUlt)
+    float ph = ta.pivothigh(high, 3, 3)
+    float pl = ta.pivotlow(low, 3, 3)
+    var float h1 = na
+    var float h2 = na
+    var float l1 = na
+    var float l2 = na
+    if not na(ph)
+        h2 := h1
+        h1 := ph
+    if not na(pl)
+        l2 := l1
+        l1 := pl
+    int st = not na(l2) and l1 > l2 and close > l1 ? 1 : not na(h2) and h1 < h2 and close < h1 ? -1 : 0
+    [r[1], st[1]]
+[r4, st4] = request.security(syminfo.tickerid, "240", f4h(), lookahead = barmerge.lookahead_on)
+bool biasL = r4 > 50 and st4 != -1
+bool biasS = r4 < 50 and st4 != 1
+
+[f30, o30]   = proc(c30, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_t1, a_h0, a_l0, a_c0, fpD, fpV, s30Bear, s30Bull, volOK, atrN, rUp, rDn)
+[f60, o60]   = proc(c60, b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_t1, b_h0, b_l0, b_c0, fpD, fpV, s60Bear, s60Bull, volOK, atrN, rUp, rDn)
+[f240, o240] = proc(c240, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_t1, d_h0, d_l0, d_c0, fpD, fpV, s240Bear, s240Bull, volOK, atrN, rUp, rDn)
+
+// ───────── Early alerts from completed 15s closes (realtime, before the chart bar closes) ─────────
+int    cSec  = timeframe.in_seconds()
+string ltfTF = cSec <= 15 ? "5S" : cSec <= 300 ? "15S" : "5"
+array<float> ltfC = request.security_lower_tf(syminfo.tickerid, ltfTF, close)
+
+early(Crt c) =>
+    if earlyOn and cSec > 15 and cSec <= 300 and c.on and c.dir != 0 and not c.fired and not c.earlyHit and not na(c.trig) and barstate.isrealtime and not barstate.isconfirmed and ltfC.size() >= 2 and volOK
+        float done = ltfC.get(ltfC.size() - 2)
+        if c.dir == -1 ? done < c.trig : done > c.trig
+            c.earlyHit := true
+            alert("EARLY " + (c.dir == -1 ? "▼ " : "▲ ") + syminfo.ticker + " " + c.name + " CRT: 15s close through the SP line at " + str.tostring(done, format.mintick) + " (bar not closed yet)", alert.freq_once_per_bar)
+early(c30)
+early(c60)
+early(c240)
 
 // ───────── Entries with a risk/reward box ─────────
+type Trade
+    int   d
+    float e
+    float sl
+    float tp
+    float rr
+    int   t0
+    bool  open = true
+    box   rB
+    box   sB
+    label lb
+    string txt
+
+var array<Trade> trades = array.new<Trade>()
+
+drawIt(Crt c, int d, float e, float sl, float tp, float rr, string kind) =>
+    int x2 = clean ? bar_index + 1 : bar_index + 20
+    box rb = box.new(bar_index, math.max(e, tp), x2, math.min(e, tp), border_color = color.new(upC, 60), bgcolor = color.new(upC, 85))
+    box sb = box.new(bar_index, math.max(e, sl), x2, math.min(e, sl), border_color = color.new(dnC, 60), bgcolor = color.new(dnC, 85))
+    string trd  = not trendOn ? "" : d == 1 ? (biasS ? " · CT ½ size" : biasL ? " · With Trend" : "") : (biasL ? " · CT ½ size" : biasS ? " · With Trend" : "")
+    string tags = (c.smt ? " · SMT" : "") + (c.absOk ? " · ABS" : "") + (c.flip ? " · Δ" : "") + trd
+    string txt  = (d == -1 ? "▼ " : "▲ ") + c.name + " " + kind + " · " + str.tostring(rr, "0.0") + "R" + tags
+    label lb = label.new(bar_index, e, txt, yloc = d == -1 ? yloc.abovebar : yloc.belowbar, style = d == -1 ? label.style_label_down : label.style_label_up, color = d == -1 ? dnC : upC, textcolor = color.white, size = clean ? size.tiny : size.small)
+    trades.push(Trade.new(d, e, sl, tp, rr, time, true, rb, sb, lb, txt))
+    while trades.size() > keepN
+        Trade o = trades.shift()
+        box.delete(o.rB)
+        box.delete(o.sB)
+        label.delete(o.lb)
+    alert(syminfo.ticker + (d == -1 ? " SHORT " : " LONG ") + c.name + " " + kind + tags + " @ " + str.tostring(e, format.mintick) + " | SL " + str.tostring(sl, format.mintick) + " | TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+
 drawEntry(Crt c) =>
     int   d  = c.fired ? (c.trig < c.swX ? -1 : 1) : 0
     float e  = close
@@ -287,16 +493,47 @@ drawEntry(Crt c) =>
     if d == -1 ? tp >= e : tp <= e
         tp := d == -1 ? c.rL : c.rH
     float rr = math.abs(e - sl) > 0 ? math.abs(tp - e) / math.abs(e - sl) : na
-    int x2 = bar_index + 20
-    sigBoxes.push(box.new(bar_index, math.max(e, tp), x2, math.min(e, tp), border_color = color.new(upC, 60), bgcolor = color.new(upC, 85)))
-    sigBoxes.push(box.new(bar_index, math.max(e, sl), x2, math.min(e, sl), border_color = color.new(dnC, 60), bgcolor = color.new(dnC, 85)))
-    sigLabels.push(label.new(bar_index, e, (d == -1 ? "▼ " : "▲ ") + c.name + " CRT · " + str.tostring(rr, "#.0") + "R", yloc = d == -1 ? yloc.abovebar : yloc.belowbar, style = d == -1 ? label.style_label_down : label.style_label_up, color = d == -1 ? dnC : upC, textcolor = color.white, size = size.small))
-    while sigBoxes.size() > keepN * 2
-        box.delete(sigBoxes.shift())
-    while sigLabels.size() > keepN
-        label.delete(sigLabels.shift())
-    alert(syminfo.ticker + (d == -1 ? " SHORT " : " LONG ") + c.name + " CRT @ " + str.tostring(e, format.mintick) + " | SL " + str.tostring(sl, format.mintick) + " | TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+    if not na(rr) and rr >= minRR
+        drawIt(c, d, e, sl, tp, rr, "CRT")
 
+drawOte(Crt c) =>
+    int   d   = c.dir
+    float e   = close
+    float sl  = d == -1 ? c.swX + slBuf * syminfo.mintick : c.swX - slBuf * syminfo.mintick
+    float rng = math.abs(c.legX - c.swX)
+    float tp  = oteTgt == "Leg extreme (fib 0)" ? c.legX : c.legX + d * 0.27 * rng
+    float rr  = math.abs(e - sl) > 0 and (d == 1 ? tp > e : tp < e) ? math.abs(tp - e) / math.abs(e - sl) : na
+    c.oteNote := "@ " + str.tostring(e, format.mintick) + " " + str.tostring(nz(rr), "0.0") + "R" + (na(rr) or rr < minRR ? " skipped (min " + str.tostring(minRR, "0.0") + "R)" : "")
+    if d != 0 and not na(rr) and rr >= minRR
+        drawIt(c, d, e, sl, tp, rr, "OTE")
+    else if d != 0 and not na(rr) and rr >= 1.0
+        // a near miss: shown, not drawn as a trade, so the trader decides
+        label.new(bar_index, e, (d == 1 ? "▲ " : "▼ ") + c.name + " OTE watch · " + str.tostring(rr, "0.0") + "R (under " + str.tostring(minRR, "0.0") + "R)", yloc = d == 1 ? yloc.belowbar : yloc.abovebar, style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(#FFD54F, 70), textcolor = color.white, size = size.tiny)
+        alert(syminfo.ticker + " OTE watch " + c.name + (d == 1 ? " long" : " short") + " @ " + str.tostring(e, format.mintick) + " (" + str.tostring(rr, "0.0") + "R, under the minimum)", alert.freq_once_per_bar_close)
+
+// close drawn trades at target / stop / time exit and stamp the result
+if clean and trades.size() > 0
+    for t in trades
+        if t.open
+            bool hitT = t.d == 1 ? high >= t.tp : low <= t.tp
+            bool hitS = t.d == 1 ? low <= t.sl : high >= t.sl
+            bool hitX = tStop > 0 and time_close - t.t0 >= tStop * 60000
+            if time > t.t0 and (hitS or hitT or hitX)
+                t.open := false
+                float risk = math.abs(t.e - t.sl)
+                float r = hitS ? -1.0 : hitT ? t.rr : (t.d == 1 ? close - t.e : t.e - close) / risk
+                string mk = hitS ? "✗ " : hitT ? "✓ " : "⏱ "
+                t.lb.set_text(mk + t.txt + "  →  " + str.tostring(r, "+0.0;-0.0") + "R")
+                t.lb.set_color(r > 0 ? upC : r < 0 ? dnC : color.gray)
+            box.set_right(t.rB, bar_index)
+            box.set_right(t.sB, bar_index)
+
+if showSig and o30
+    drawOte(c30)
+if showSig and o60
+    drawOte(c60)
+if showSig and o240
+    drawOte(c240)
 if showSig and f30
     drawEntry(c30)
 if showSig and f60
@@ -305,6 +542,7 @@ if showSig and f240
     drawEntry(c240)
 
 alertcondition(f30 or f60 or f240, "CRT entry", "{{ticker}} CRT entry fired")
+alertcondition(o30 or o60 or o240, "OTE scalp entry", "{{ticker}} OTE scalp entry fired")
 
 // ───────── Live drawings (rebuilt on the last bar) ─────────
 var array<line>  lLines  = array.new<line>()
@@ -315,8 +553,15 @@ lvl(float y, int x1, int x2, color col, string sty, string txt) =>
     lLines.push(line.new(x1, y, x2, y, xloc = xloc.bar_time, color = col, style = lstyle(sty)))
     lLabels.push(label.new(x2, y, txt, xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
 
-drawCrt(Crt c) =>
-    if c.on and c.dir != 0
+drawCrt(Crt c, bool focus) =>
+    if c.on and c.dir != 0 and clean and not focus
+        // non-focus CRT: just its range edges
+        int x1 = c.swT - c.sec * 1000
+        int x2 = time + projOff * (time - time[1])
+        string arrow = c.dir == -1 ? " ▼" : " ▲"
+        lvl(c.rH, x1, x2, color.new(c.dir == -1 ? dnC : txC, 40), c.sty, "CRH " + c.name + (c.dir == -1 ? arrow : ""))
+        lvl(c.rL, x1, x2, color.new(c.dir == 1 ? upC : txC, 40), c.sty, "CRL " + c.name + (c.dir == 1 ? arrow : ""))
+    else if c.on and c.dir != 0
         color col = c.dir == -1 ? dnC : upC
         int   x1  = c.swT - c.sec * 1000
         int   x2  = time + projOff * (time - time[1])
@@ -326,19 +571,38 @@ drawCrt(Crt c) =>
             lvl(c.rL, x1, x2, c.dir == 1 ? upC : txC, c.sty, "CRL " + c.name + (c.dir == 1 ? arrow : ""))
             lvl((c.rH + c.rL) / 2, x1, x2, txC, "Dotted", "EX1 " + c.name)
             lvl(c.rO, x1, x2, txC, "Dotted", "EX2 " + c.name)
+        if oteShow and oteOn and not na(c.legX)
+            float rngL = math.abs(c.legX - c.swX)
+            if rngL >= oteMin * atrN and not na(c.trig) and (c.dir == 1 ? c.legX > c.trig : c.legX < c.trig)
+                color oc = color.new(#FFD54F, 20)
+                float y618 = c.legX - c.dir * 0.618 * rngL
+                float y705 = c.legX - c.dir * 0.705 * rngL
+                float y786 = c.legX - c.dir * 0.786 * rngL
+                lBoxes.push(box.new(c.swT, math.max(y618, y786), x2, math.min(y618, y786), xloc = xloc.bar_time, border_color = na, bgcolor = color.new(#FFD54F, 88), text = (c.oteFired ? "OTE " + c.name + " · fired" : "OTE " + c.name), text_size = size.tiny, text_halign = text.align_left, text_valign = text.align_top, text_color = oc))
+                lLines.push(line.new(c.swT, y705, x2, y705, xloc = xloc.bar_time, color = oc, style = line.style_dotted))
+                lvl(c.legX, c.swT, x2, color.new(#FFD54F, 0), "Dotted", "Leg " + (c.dir == 1 ? "high " : "low ") + c.name)
         if showBox
-            lBoxes.push(box.new(c.swT, math.max(c.swX, c.dir == -1 ? c.rH : c.rL), time, math.min(c.swX, c.dir == -1 ? c.rH : c.rL), xloc = xloc.bar_time, border_color = na, bgcolor = manC, text = "Manipulation", text_size = size.tiny, text_valign = text.align_top, text_color = txC))
-            if not na(c.obT)
-                lBoxes.push(box.new(c.swT, c.obT, time, c.obB, xloc = xloc.bar_time, border_color = na, bgcolor = c.dir == -1 ? spC : color.new(upC, 70), text = "SP " + c.name, text_size = size.tiny, text_color = col))
+            lBoxes.push(box.new(c.swT, math.max(c.swX, c.dir == -1 ? c.rH : c.rL), clean ? math.min(time, c.swT + c.sec * 1000) : time, math.min(c.swX, c.dir == -1 ? c.rH : c.rL), xloc = xloc.bar_time, border_color = na, bgcolor = manC, text = "Manipulation" + (c.absOk ? " · ABS " + str.tostring(c.absR * 100, "#") + "%" : "") + (c.smt ? " · SMT" : ""), text_size = size.tiny, text_valign = text.align_top, text_color = txC))
+            if not na(c.obT) and not clean
+                lBoxes.push(box.new(c.swT, c.obT, clean ? math.min(time, c.swT + c.sec * 1000) : time, c.obB, xloc = xloc.bar_time, border_color = na, bgcolor = c.dir == -1 ? spC : color.new(upC, 70), text = "SP " + c.name, text_size = size.tiny, text_color = col))
             lLines.push(line.new(c.swT, c.trig, time, c.trig, xloc = xloc.bar_time, color = trgC, width = 2))
         if showPD and c.zT.size() > 0
+            int best = 0
+            float bd = 1e10
             for i = 0 to c.zT.size() - 1
+                float dd = math.abs((c.zT.get(i) + c.zB.get(i)) / 2 - close)
+                if dd < bd
+                    bd := dd
+                    best := i
+            for i = 0 to c.zT.size() - 1
+                if clean and i != best
+                    continue
                 string k  = c.zK.get(i)
                 color  zc = k == "FVG" ? fvgC : k == "iFVG" ? ifvgC : bbC
                 float  zt = c.zT.get(i)
                 float  zb = c.zB.get(i)
                 lBoxes.push(box.new(c.zX.get(i), zt, x2, zb, xloc = xloc.bar_time, border_color = color.new(zc, 40), bgcolor = zc, text = k + " " + c.name, text_size = size.tiny, text_halign = text.align_right, text_color = color.new(zc, 0)))
-                if showCE and k != "BB"
+                if showCE and k != "BB" and not clean
                     lLines.push(line.new(c.zX.get(i), (zt + zb) / 2, x2, (zt + zb) / 2, xloc = xloc.bar_time, color = color.new(zc, 20), style = line.style_dotted))
 
 // projected HTF candle (body + wick) at bar-index x
@@ -365,10 +629,18 @@ if barstate.islast
     lLines.clear()
     lBoxes.clear()
     lLabels.clear()
-    drawCrt(c30)
-    drawCrt(c60)
-    drawCrt(c240)
-    if showProj
+    string fc = focusIn != "Auto" ? focusIn : c30.on and c30.dir != 0 ? "30m" : c60.on and c60.dir != 0 ? "1H" : c240.on and c240.dir != 0 ? "4H" : "1H"
+    drawCrt(c30, fc == "30m")
+    drawCrt(c60, fc == "1H")
+    drawCrt(c240, fc == "4H")
+    if showProj and clean
+        if fc == "30m" and on30
+            projTF(c30, 0, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_o0, a_h0, a_l0, a_c0)
+        if fc == "1H" and on60
+            projTF(c60, 0, b_o2, b_h2, b_l2, b_c2, b_o1, b_h1, b_l1, b_c1, b_o0, b_h0, b_l0, b_c0)
+        if fc == "4H" and on240
+            projTF(c240, 0, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_o0, d_h0, d_l0, d_c0)
+    if showProj and not clean
         int col = 0
         if on30
             projTF(c30, col, a_o2, a_h2, a_l2, a_c2, a_o1, a_h1, a_l1, a_c1, a_o0, a_h0, a_l0, a_c0)
@@ -380,10 +652,10 @@ if barstate.islast
             projTF(c240, col, d_o2, d_h2, d_l2, d_c2, d_o1, d_h1, d_l1, d_c1, d_o0, d_h0, d_l0, d_c0)
 
 // ───────── Status panel ─────────
-var table panel = table.new(position.bottom_right, 1, 3, bgcolor = tblBg, border_color = color.new(txC, 80), border_width = 1)
+var table panel = table.new(position.bottom_right, 1, 4, bgcolor = tblBg, border_color = color.new(txC, 80), border_width = 1)
 
 status(Crt c) =>
-    string s = not c.on ? c.name + " Off" : c.dir == -1 ? c.name + " CRT ▼" : c.dir == 1 ? c.name + " CRT ▲" : c.waiting ? c.name + " Waiting" : c.name + " —"
+    string s = not c.on ? c.name + " Off" : c.dir == -1 ? c.name + " CRT ▼ · " + c.oteSt : c.dir == 1 ? c.name + " CRT ▲ · " + c.oteSt : c.waiting ? c.name + " Waiting" : c.name + " —"
     color  k = not c.on ? color.new(txC, 40) : c.dir == -1 ? dnC : c.dir == 1 ? upC : c.waiting ? #FFB74D : txC
     [s, k]
 
@@ -394,3 +666,5 @@ if barstate.islast
     table.cell(panel, 0, 0, s1, text_color = k1, text_size = size.small)
     table.cell(panel, 0, 1, s2, text_color = k2, text_size = size.small)
     table.cell(panel, 0, 2, s3, text_color = k3, text_size = size.small)
+    string vTxt = "Vol " + str.tostring(vRat, "#.0") + "×" + (useVol ? (volOK ? " ✓" : " skip") : "") + "  ·  FP " + (useFP ? (fpOk ? "✓" : "n/a") : "off")
+    table.cell(panel, 0, 3, vTxt, text_color = volOK ? txC : #FFB74D, text_size = size.tiny)

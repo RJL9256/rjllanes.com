@@ -49,8 +49,8 @@ dnC   = input.color(#f23645, "Bear", inline = "c3", group = G_S)
 mxC   = input.color(#FFB74D, "Mixed", inline = "c3", group = G_S)
 
 // ── profile helpers (pick settings from a timeframe's length in seconds) ──
-lenFor(int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
-sigFor(int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
+lenFor(simple int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
+sigFor(simple int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
 obFor(int sec)  => sec >= 3600 ? bOB : sec > 300 ? sOB : eOB
 osFor(int sec)  => sec >= 3600 ? bOS : sec > 300 ? sOS : eOS
 
