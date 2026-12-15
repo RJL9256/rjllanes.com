@@ -506,6 +506,10 @@ drawOte(Crt c) =>
     c.oteNote := "@ " + str.tostring(e, format.mintick) + " " + str.tostring(nz(rr), "0.0") + "R" + (na(rr) or rr < minRR ? " skipped (min " + str.tostring(minRR, "0.0") + "R)" : "")
     if d != 0 and not na(rr) and rr >= minRR
         drawIt(c, d, e, sl, tp, rr, "OTE")
+    else if d != 0 and not na(rr) and rr >= 1.0
+        // a near miss: shown, not drawn as a trade, so the trader decides
+        label.new(bar_index, e, (d == 1 ? "▲ " : "▼ ") + c.name + " OTE watch · " + str.tostring(rr, "0.0") + "R (under " + str.tostring(minRR, "0.0") + "R)", yloc = d == 1 ? yloc.belowbar : yloc.abovebar, style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(#FFD54F, 70), textcolor = color.white, size = size.tiny)
+        alert(syminfo.ticker + " OTE watch " + c.name + (d == 1 ? " long" : " short") + " @ " + str.tostring(e, format.mintick) + " (" + str.tostring(rr, "0.0") + "R, under the minimum)", alert.freq_once_per_bar_close)
 
 // close drawn trades at target / stop / time exit and stamp the result
 if clean and trades.size() > 0
