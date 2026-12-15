@@ -3,66 +3,152 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>TradingView Scripts — RJ Llanes</title>
-<meta name="description" content="A library of Pine Script v6 indicators for NQ futures scalping. Tap a script to copy it into TradingView.">
+<title>Script Library · RJ Llanes</title>
+<meta name="description" content="A library of Pine Script v6 indicators for NQ futures scalping. Browse by family, preview, and copy any script into TradingView.">
 <meta name="theme-color" content="#0D1222">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600&family=DM+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 <style>
-  .lib-hero { padding: 8.5rem 3.5rem 3rem; background: radial-gradient(900px 500px at 85% 0%, var(--purple-glow) 0%, rgba(46,31,77,0) 70%), var(--ink); }
-  .lib-hero h1 { font-family: 'Cormorant Garamond', serif; font-weight: 300; color: var(--white); font-size: clamp(2.6rem, 5.4vw, 4.4rem); line-height: 1.05; margin-bottom: 0.8rem; }
-  .lib-hero p { color: var(--text-soft); max-width: 640px; font-size: 16px; }
-  .lib-stats { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 1.8rem; }
-  .lib-stat { padding: 0.9rem 1.2rem; min-width: 130px; }
-  .lib-stat b { display: block; font-family: 'Cormorant Garamond', serif; font-size: 1.9rem; font-weight: 500; color: var(--white); line-height: 1.1; }
-  .lib-stat span { font-size: 12px; color: var(--text-muted); }
+  :root { --nav-h: 68px; --amber: #FFC98A; --sky: #9CC8FF; --rose: #F08FA6; --panel: #0F1528; --panel-2: #141C33; }
+  body { overflow: hidden; }
+  .nav-links a.active { color: var(--white); }
 
-  .lib { padding: 2rem 3.5rem 5rem; background: var(--ink); }
-  .lib-tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 1.8rem; position: sticky; top: 64px; z-index: 5; padding: 0.8rem 0; background: linear-gradient(var(--ink) 75%, rgba(13,18,34,0)); }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .chip { border: 1px solid var(--line-strong); background: var(--glass); color: var(--text-soft); padding: 0.45rem 0.95rem; border-radius: 999px; font: 500 13px 'DM Sans', sans-serif; cursor: pointer; transition: all 0.15s; }
-  .chip:hover { color: var(--white); border-color: rgba(255,255,255,0.4); }
-  .chip.on { background: var(--lilac); color: var(--ink); border-color: var(--lilac); }
-  .search { margin-left: auto; flex: 0 1 280px; background: var(--glass); border: 1px solid var(--line-strong); border-radius: 999px; color: var(--white); padding: 0.55rem 1rem; font: 14px 'DM Sans', sans-serif; outline: none; }
-  .search:focus { border-color: var(--lilac); }
+  /* three pane app: families | grid | details */
+  .app { position: fixed; top: var(--nav-h); left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr) 372px; background: var(--ink); border-top: 1px solid var(--line); }
 
-  .group-title { font-family: 'Cormorant Garamond', serif; font-size: 1.7rem; color: var(--white); font-weight: 400; margin: 2.2rem 0 1rem; display: flex; align-items: baseline; gap: 0.7rem; }
-  .group-title small { font: 500 12px 'DM Sans', sans-serif; color: var(--text-muted); letter-spacing: 0.1em; text-transform: uppercase; }
-  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-  @media (max-width: 1100px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .lib, .lib-hero { padding-left: 1.3rem; padding-right: 1.3rem; } .search { margin-left: 0; flex-basis: 100%; } .lib-tools { top: 56px; } }
+  /* left: families */
+  .side { border-right: 1px solid var(--line); overflow-y: auto; padding: 1.1rem 0.8rem 1.4rem; background: linear-gradient(180deg, rgba(46,31,77,0.35), rgba(13,18,34,0) 260px); }
+  .side h6 { font: 600 10.5px 'DM Sans', sans-serif; letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-muted); margin: 1.1rem 0.6rem 0.45rem; }
+  .side h6:first-child { margin-top: 0.2rem; }
+  .navi { width: 100%; display: flex; align-items: center; gap: 0.65rem; padding: 0.5rem 0.65rem; border: 0; border-radius: 10px; background: none; color: var(--text-soft); font: 500 14px 'DM Sans', sans-serif; cursor: pointer; text-align: left; transition: background 0.15s, color 0.15s; }
+  .navi svg { width: 16px; height: 16px; flex: 0 0 16px; opacity: 0.8; }
+  .navi .n { margin-left: auto; font: 500 11.5px 'JetBrains Mono', monospace; color: var(--text-muted); }
+  .navi:hover { background: var(--glass); color: var(--white); }
+  .navi.on { background: rgba(201,179,240,0.14); color: var(--white); box-shadow: inset 2px 0 0 var(--lilac); }
+  .navi.on .n { color: var(--lilac); }
+  .side-foot { margin: 1.4rem 0.6rem 0; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-muted); line-height: 1.6; }
+  .side-foot b { color: var(--text-soft); font-weight: 600; }
 
-  .sc { padding: 1.4rem 1.5rem; display: flex; flex-direction: column; gap: 0.55rem; cursor: pointer; transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s; position: relative; }
-  .sc:hover { border-color: rgba(201,179,240,0.5); transform: translateY(-2px); box-shadow: 0 14px 36px rgba(0,0,0,0.35); }
-  .sc:focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
-  .sc-top { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
-  .sc-short { font: 500 12px 'JetBrains Mono', monospace; color: var(--lilac); }
+  /* middle: search + grid */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .top { display: flex; align-items: center; gap: 0.8rem; padding: 0.9rem 1.4rem; border-bottom: 1px solid var(--line); }
+  .searchbox { flex: 1 1 auto; display: flex; align-items: center; gap: 0.6rem; background: var(--glass); border: 1px solid var(--line-strong); border-radius: 12px; padding: 0 0.9rem; transition: border-color 0.15s; }
+  .searchbox:focus-within { border-color: var(--lilac); }
+  .searchbox svg { width: 16px; height: 16px; color: var(--text-muted); flex: 0 0 16px; }
+  .searchbox input { flex: 1 1 auto; background: none; border: 0; outline: none; color: var(--white); font: 14.5px 'DM Sans', sans-serif; padding: 0.7rem 0; min-width: 0; }
+  .kbd { font: 500 11px 'JetBrains Mono', monospace; color: var(--text-muted); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; padding: 0.05rem 0.4rem; white-space: nowrap; }
+  .view { flex: 1 1 auto; overflow-y: auto; padding: 1.3rem 1.4rem 2rem; }
+  .vhead { display: flex; align-items: baseline; gap: 0.8rem; margin: 0.2rem 0 0.9rem; }
+  .vhead h2 { font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 1.65rem; color: var(--white); line-height: 1.15; }
+  .vhead .sub { font-size: 12.5px; color: var(--text-muted); }
+  .vhead .act { margin-left: auto; background: none; border: 0; color: var(--text-muted); font: 500 13px 'DM Sans', sans-serif; cursor: pointer; display: inline-flex; gap: 0.4rem; align-items: center; }
+  .vhead .act:hover { color: var(--white); }
+  .vnote { font-size: 13px; color: var(--text-soft); line-height: 1.65; border-left: 3px solid var(--sky); background: rgba(156,200,255,0.06); border-radius: 0 10px 10px 0; padding: 0.75rem 1rem; margin: -0.2rem 0 1.1rem; }
+  .vnote b { color: var(--white); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 14px; margin-bottom: 1.8rem; }
+
+  .card { position: relative; display: flex; flex-direction: column; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; cursor: pointer; padding: 0; color: inherit; font: inherit; transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s; }
+  .card:hover { border-color: rgba(201,179,240,0.45); transform: translateY(-2px); box-shadow: 0 14px 32px rgba(0,0,0,0.35); }
+  .card.sel { border-color: var(--lilac); box-shadow: 0 0 0 1px var(--lilac), 0 14px 32px rgba(0,0,0,0.35); }
+  .card:focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+  .thumb { display: block; width: 100%; aspect-ratio: 16 / 9; background: #0A0E1B; border-bottom: 1px solid var(--line); }
+  .thumb svg { display: block; width: 100%; height: 100%; }
+  .cbody { padding: 0.75rem 0.9rem 0.9rem; display: flex; flex-direction: column; gap: 0.2rem; }
+  .ctag { font: 600 10.5px 'DM Sans', sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); display: flex; gap: 0.5rem; }
+  .ctag .beta { color: var(--amber); }
+  .ctag .ok { color: var(--mint); }
+  .cname { font-weight: 600; font-size: 15px; color: var(--white); line-height: 1.3; }
+  .cmeta { font-size: 12.5px; color: var(--text-muted); }
+  .star { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(10,14,27,0.72); color: var(--text-muted); display: grid; place-items: center; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: color 0.15s, border-color 0.15s; }
+  .star svg { width: 15px; height: 15px; }
+  .star:hover { color: var(--white); border-color: rgba(255,255,255,0.5); }
+  .star.on { color: var(--amber); border-color: rgba(255,201,138,0.6); }
+  .star.on svg path { fill: currentColor; }
+  .empty { color: var(--text-muted); padding: 2.5rem 0; text-align: center; font-size: 14px; }
+
+  .keys { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; align-items: center; padding: 0.6rem 1.4rem; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-muted); }
+  .keys span { display: inline-flex; gap: 0.35rem; align-items: center; }
+  .keys .right { margin-left: auto; font: 500 11.5px 'JetBrains Mono', monospace; }
+
+  /* right: details */
+  .detail { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; display: flex; flex-direction: column; }
+  .dprev { background: #0A0E1B; border-bottom: 1px solid var(--line); aspect-ratio: 16 / 9; flex-shrink: 0; }
+  .dprev svg { display: block; width: 100%; height: 100%; }
+  .dbody { padding: 1.1rem 1.3rem 1.3rem; display: flex; flex-direction: column; gap: 0.75rem; flex: 1 0 auto; }
+  .deyebrow { font-size: 12.5px; color: var(--text-muted); }
+  .dname { font-family: 'Cormorant Garamond', serif; font-size: 2rem; font-weight: 500; color: var(--white); line-height: 1.08; }
   .badges { display: flex; gap: 6px; flex-wrap: wrap; }
-  .badge { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; padding: 0.2rem 0.55rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-muted); white-space: nowrap; }
+  .badge { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; padding: 0.22rem 0.6rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-muted); white-space: nowrap; }
   .badge.ok { color: var(--mint); border-color: rgba(110,231,183,0.4); }
-  .badge.beta { color: #FFC98A; border-color: rgba(255,201,138,0.4); }
+  .badge.beta { color: var(--amber); border-color: rgba(255,201,138,0.4); }
   .badge.prem { color: var(--lilac); border-color: rgba(201,179,240,0.4); }
-  .sc-name { font-family: 'Cormorant Garamond', serif; font-size: 1.45rem; color: var(--white); line-height: 1.2; font-weight: 500; }
-  .sc-desc { font-size: 13.5px; color: var(--text-soft); line-height: 1.65; flex: 1 1 auto; }
-  .sc-meta { font-size: 12px; color: var(--text-muted); display: flex; gap: 0.9rem; flex-wrap: wrap; }
-  .sc-note { font-size: 11.5px; color: #FFC98A; line-height: 1.5; }
-  .sc-data { font-size: 11.5px; color: #9CC8FF; line-height: 1.5; border-left: 2px solid rgba(156,200,255,0.5); padding-left: 0.6rem; }
-  .cat-note { margin: -0.4rem 0 1.1rem; padding: 0.9rem 1.1rem; font-size: 13px; color: var(--text-soft); line-height: 1.65; border-left: 3px solid #9CC8FF; }
-  .cat-note b { color: var(--white); }
-  .sc-actions { display: flex; gap: 8px; margin-top: 0.4rem; flex-wrap: wrap; }
-  .btn { border: 1px solid var(--line-strong); background: transparent; color: var(--white); padding: 0.55rem 1rem; border-radius: 999px; font: 600 13px 'DM Sans', sans-serif; cursor: pointer; text-decoration: none; transition: all 0.15s; }
+  .ddesc { font-size: 14px; color: var(--text-soft); line-height: 1.7; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 1rem; font-size: 13px; margin: 0.1rem 0; }
+  .facts dt { color: var(--text-muted); }
+  .facts dd { color: var(--text); margin: 0; }
+  .facts code { font: 12px 'JetBrains Mono', monospace; color: var(--lilac); }
+  .dnote { font-size: 12.5px; line-height: 1.6; border-left: 2px solid var(--amber); color: var(--amber); padding-left: 0.7rem; }
+  .ddata { font-size: 12.5px; line-height: 1.6; border-left: 2px solid var(--sky); color: var(--sky); padding-left: 0.7rem; }
+  .btn { border: 1px solid var(--line-strong); background: transparent; color: var(--white); padding: 0.68rem 1rem; border-radius: 12px; font: 600 14px 'DM Sans', sans-serif; cursor: pointer; text-decoration: none; text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 44px; transition: all 0.15s; }
   .btn:hover { border-color: rgba(255,255,255,0.55); color: var(--white); }
-  .btn.primary { background: var(--white); color: var(--ink); border-color: var(--white); }
+  .btn.primary { grid-column: 1 / -1; background: var(--white); color: var(--ink); border-color: var(--white); }
   .btn.primary:hover { background: var(--lilac); border-color: var(--lilac); color: var(--ink); }
+  .btn.primary .kbd { color: var(--ink); border-color: rgba(13,18,34,0.35); }
   .btn.done { background: var(--mint); border-color: var(--mint); color: var(--ink); }
+  .btn.fav-on { color: var(--amber); border-color: rgba(255,201,138,0.6); }
+  details.how { font-size: 13px; color: var(--text-soft); border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.9rem; }
+  details.how summary { cursor: pointer; color: var(--white); font-weight: 600; }
+  details.how ol { padding-left: 1.1rem; margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem; }
+  .dclose { display: none; }
 
-  .how { margin-top: 3.5rem; padding: 1.8rem 2rem; }
-  .how h3 { font-family: 'Cormorant Garamond', serif; font-size: 1.6rem; font-weight: 400; color: var(--white); margin-bottom: 0.8rem; }
-  .how ol { padding-left: 1.2rem; color: var(--text-soft); font-size: 14.5px; display: flex; flex-direction: column; gap: 0.35rem; }
-  .how p { color: var(--text-muted); font-size: 12.5px; margin-top: 1rem; }
-  .empty { color: var(--text-muted); padding: 2rem 0; display: none; }
+
+  /* family tools, list rows, families, concepts, detail sections */
+  .vtools { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; margin: -0.2rem 0 1rem; }
+  .subchips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .subchip { border: 1px solid var(--line-strong); background: var(--glass); color: var(--text-soft); padding: 0.38rem 0.85rem; border-radius: 999px; font: 500 12.5px 'DM Sans', sans-serif; cursor: pointer; min-height: 34px; }
+  .subchip:hover { color: var(--white); }
+  .subchip.on { background: var(--lilac); color: var(--ink); border-color: var(--lilac); }
+  .seg-wrap { margin-left: auto; display: flex; gap: 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: var(--text-muted); font: 500 12.5px 'DM Sans', sans-serif; padding: 0.4rem 0.75rem; cursor: pointer; min-height: 34px; display: grid; place-items: center; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button:hover { color: var(--white); }
+  .seg button.on { background: rgba(201,179,240,0.16); color: var(--white); }
+  .seg.icon svg { width: 15px; height: 15px; }
+  .rows { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-bottom: 1.8rem; background: var(--panel); }
+  .rgroup { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.75rem 1rem 0.35rem; font: 600 11px 'DM Sans', sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); border-top: 1px solid var(--line); }
+  .rgroup:first-child { border-top: 0; }
+  .rgroup small { font: 500 11px 'JetBrains Mono', monospace; letter-spacing: 0; }
+  .row { position: relative; width: 100%; display: flex; align-items: center; gap: 0.8rem; padding: 0.62rem 3.2rem 0.62rem 1rem; min-height: 46px; background: none; border: 0; border-top: 1px solid rgba(255,255,255,0.05); color: var(--text); font: 500 14px 'DM Sans', sans-serif; text-align: left; cursor: pointer; }
+  .rgroup + .row, .rows > .row:first-child { border-top: 0; }
+  .row:hover { background: var(--glass); }
+  .row.sel { background: rgba(201,179,240,0.12); box-shadow: inset 2px 0 0 var(--lilac); }
+  .row:focus-visible { outline: 2px solid var(--lilac); outline-offset: -2px; }
+  .rname { color: var(--white); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; flex-direction: column; }
+  .rname small { font-size: 12px; color: var(--text-muted); font-weight: 400; }
+  .ralias { font: 500 11px 'JetBrains Mono', monospace; color: var(--text-muted); }
+  .rst { font: 600 10.5px 'DM Sans', sans-serif; letter-spacing: 0.1em; text-transform: uppercase; }
+  .rst.ok { color: var(--mint); } .rst.beta { color: var(--amber); }
+  .rplace { margin-left: auto; font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
+  .row .rstar { top: 50%; transform: translateY(-50%); right: 8px; background: none; border-color: transparent; }
+  .row.concept { padding-right: 1rem; } .row.concept svg { color: var(--text-muted); }
+  .fams { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 10px; margin-bottom: 1.8rem; }
+  .fam { display: flex; gap: 0.8rem; align-items: flex-start; text-align: left; padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text-soft); cursor: pointer; transition: border-color 0.15s; }
+  .fam:hover { border-color: rgba(201,179,240,0.45); }
+  .fam svg { width: 18px; height: 18px; color: var(--lilac); flex: 0 0 18px; margin-top: 2px; }
+  .fam b { display: block; color: var(--white); font-size: 14.5px; font-weight: 600; }
+  .fam small { font-size: 12px; color: var(--text-muted); }
+  .dbody h5 { font: 600 11px 'DM Sans', sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); margin-top: 0.4rem; }
+  .dread { font-size: 13.5px; color: var(--text-soft); line-height: 1.65; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag { border: 1px solid var(--line-strong); background: none; color: var(--text-soft); padding: 0.28rem 0.7rem; border-radius: 999px; font: 500 12px 'DM Sans', sans-serif; cursor: pointer; min-height: 30px; }
+  .tag:hover { color: var(--white); border-color: var(--lilac); }
+  .dacts { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0.9rem 1.3rem 1rem; background: linear-gradient(rgba(15,21,40,0.6), var(--panel) 30%); border-top: 1px solid var(--line); }
+
+  .dacts .b-dl { grid-column: 1 / -1; min-height: 36px; padding: 0.4rem; border: 0; color: var(--text-muted); font-weight: 500; font-size: 13px; }
+  .dacts .b-dl:hover { color: var(--white); }
 
   /* code viewer */
   .modal { position: fixed; inset: 0; z-index: 200; background: rgba(6,8,16,0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 1.2rem; }
@@ -70,13 +156,38 @@
   .sheet { width: min(980px, 100%); max-height: 88vh; display: flex; flex-direction: column; background: var(--ink-2); border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
   .sheet-head { display: flex; align-items: center; gap: 0.8rem; padding: 1rem 1.3rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .sheet-head h4 { font-family: 'Cormorant Garamond', serif; font-size: 1.4rem; font-weight: 500; color: var(--white); margin-right: auto; }
+  .sheet-head .btn { min-height: 40px; padding: 0.5rem 0.95rem; }
   .sheet pre { margin: 0; padding: 1.1rem 1.3rem; overflow: auto; font: 12.5px/1.6 'JetBrains Mono', monospace; color: #D6DAE6; background: #0A0E1B; flex: 1 1 auto; white-space: pre; tab-size: 4; }
-  .x { background: none; border: none; color: var(--text-muted); font-size: 1.6rem; cursor: pointer; line-height: 1; padding: 0 0.3rem; }
+  .x { background: none; border: none; color: var(--text-muted); font-size: 1.6rem; cursor: pointer; line-height: 1; padding: 0 0.3rem; min-width: 44px; min-height: 44px; }
   .x:hover { color: var(--white); }
-
   .toast { position: fixed; left: 50%; bottom: max(1.5rem, env(safe-area-inset-bottom)); transform: translate(-50%, 140%); background: var(--white); color: var(--ink); padding: 0.75rem 1.2rem; border-radius: 999px; font-weight: 600; font-size: 14px; z-index: 300; opacity: 0; visibility: hidden; transition: transform 0.25s, opacity 0.25s, visibility 0.25s; box-shadow: 0 10px 30px rgba(0,0,0,0.4); max-width: calc(100% - 2rem); text-align: center; }
   .toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
-  .nav-links a.active { color: var(--white); }
+
+  @media (max-width: 1180px) { .app { grid-template-columns: 210px minmax(0, 1fr) 330px; } }
+  @media (max-width: 900px) {
+    :root { --nav-h: 60px; }
+    body { overflow: auto; }
+    .app { position: static; display: block; margin-top: var(--nav-h); border-top: 0; }
+    .side { border-right: 0; border-bottom: 1px solid var(--line); padding: 0.7rem 1rem; display: flex; gap: 0.4rem; overflow-x: auto; background: none; position: sticky; top: var(--nav-h); z-index: 6; background: var(--ink); }
+    .side h6, .side-foot { display: none; }
+    .navi { width: auto; flex: 0 0 auto; border: 1px solid var(--line-strong); border-radius: 999px; padding: 0.45rem 0.85rem; white-space: nowrap; min-height: 40px; }
+    .navi.on { box-shadow: none; border-color: var(--lilac); }
+    .top { padding: 0.8rem 1rem; }
+    .top .kbd, .btn .kbd { display: none; }
+    .side { padding-top: 0.8rem; }
+    .view { overflow: visible; padding: 1rem 1rem 6rem; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+    .keys { display: none; }
+    .seg-wrap { margin-left: 0; }
+    .row .ralias, .row .rst { display: none; }
+    .detail { position: fixed; left: 0; right: 0; bottom: 0; max-height: 88dvh; z-index: 150; border-left: 0; border-top: 1px solid var(--line-strong); border-radius: 20px 20px 0 0; transform: translateY(105%); transition: transform 0.25s; box-shadow: 0 -20px 50px rgba(0,0,0,0.5); padding-bottom: env(safe-area-inset-bottom); }
+    .detail.open { transform: translateY(0); }
+    .dprev { border-radius: 20px 20px 0 0; overflow: hidden; }
+    .dclose { display: grid; place-items: center; position: absolute; top: 10px; right: 10px; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line-strong); background: rgba(10,14,27,0.8); color: var(--white); font-size: 1.4rem; cursor: pointer; }
+    .scrim { position: fixed; inset: 0; background: rgba(6,8,16,0.6); z-index: 140; display: none; }
+    .scrim.open { display: block; }
+  }
+  @media (prefers-reduced-motion: reduce) { .card, .detail { transition: none; } }
 </style>
 </head>
 <body>
@@ -96,47 +207,39 @@
   </ul>
 </nav>
 
-<header class="lib-hero">
-  <p class="section-label">Pine Script v6 · TradingView</p>
-  <h1>Script Library</h1>
-  <p>Indicators I've built for scalping NQ futures. HTF bias, CRT and OTE entries, liquidity levels, and order flow. Tap any script to copy it, then paste it into TradingView's Pine Editor.</p>
-  <div class="lib-stats">
-    <div class="glass lib-stat"><b id="statCount">—</b><span>scripts</span></div>
-    <div class="glass lib-stat"><b id="statLines">—</b><span>lines of Pine</span></div>
-    <div class="glass lib-stat"><b id="statOk">—</b><span>verified on chart</span></div>
-  </div>
-</header>
+<div class="app">
+  <aside class="side" id="side" aria-label="Script families"></aside>
 
-<main class="lib">
-  <div class="lib-tools">
-    <div class="chips" id="chips"></div>
-    <input class="search" id="search" type="search" placeholder="Search scripts…" aria-label="Search scripts">
+  <div class="main">
+    <div class="top">
+      <label class="searchbox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="Search scripts, concepts or timeframes" aria-label="Search scripts" autocomplete="off">
+        <span class="kbd">/</span>
+      </label>
+    </div>
+    <div class="view" id="view" aria-live="polite"></div>
+    <div class="keys" aria-hidden="true">
+      <span><span class="kbd">↑</span><span class="kbd">↓</span><span class="kbd">←</span><span class="kbd">→</span> Browse</span>
+      <span><span class="kbd">↵</span> Copy</span>
+      <span><span class="kbd">F</span> Favorite</span>
+      <span><span class="kbd">V</span> View Code</span>
+      <span><span class="kbd">/</span> Search</span>
+      <span><span class="kbd">Esc</span> Close</span>
+      <span class="right" id="keysCount"></span>
+    </div>
   </div>
-  <div id="groups"></div>
-  <p class="empty" id="empty">No scripts match that search.</p>
 
-  <div class="glass how">
-    <h3>How to add a script</h3>
-    <ol>
-      <li>Tap <b>Copy</b> on a script card (or tap the card itself).</li>
-      <li>In TradingView, open the <b>Pine Editor</b>, select everything, and paste.</li>
-      <li>Click <b>Save</b>, then <b>Add to chart</b>.</li>
-    </ol>
-    <p><b>Verified</b> scripts have compiled and run on my charts. <b>Beta</b> scripts are newer and may need a fix after the first compile. Scripts marked <b>Premium</b> use TradingView's footprint data and need a Premium (or higher) plan and a real-volume symbol like NQ1! or MNQ1!. These tools are for education and chart analysis, not financial advice.</p>
-  </div>
-</main>
-
-<footer>
-  <span>© <span id="yr"></span> Reddick Jesse Llanes</span>
-  <a href="/">← Back to portfolio</a>
-</footer>
+  <aside class="detail" id="detail" aria-label="Script details"></aside>
+</div>
+<div class="scrim" id="scrim"></div>
 
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
   <div class="sheet">
     <div class="sheet-head">
       <h4 id="mTitle"></h4>
-      <button class="btn primary" id="mCopy">Copy script</button>
-      <a class="btn" id="mDl" download>Download .pine</a>
+      <button class="btn primary" id="mCopy" style="grid-column:auto">Copy Script</button>
+      <a class="btn" id="mDl" download>Download</a>
       <button class="x" id="mClose" aria-label="Close">×</button>
     </div>
     <pre id="mCode">Loading…</pre>
@@ -145,168 +248,455 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
+// ---------------------------------------------------------------- data
 const CATS = ["Bias & Momentum", "Entries & Strategy", "Levels & Liquidity", "Order Flow"];
 const CAT_NOTES = {
-  "Order Flow": "<b>About the data:</b> these scripts use TradingView's footprint data (Pine's <code>request.footprint()</code>), not a raw tick-by-tick CME feed. TradingView builds the footprint and decides which trades count as buys or sells, and groups prices into rows, so numbers can differ from dedicated order-flow platforms like Sierra Chart, ATAS, Bookmap, or Quantower running on a Rithmic or CQG feed. There's no order book (DOM) or market-by-order data. CME data on TradingView is also delayed unless you have a real-time CME subscription. Use these for context, not as exchange-grade order flow."
+  "Order Flow": "<b>About the data:</b> these scripts use TradingView's footprint data (Pine's <code>request.footprint()</code>), not a raw tick by tick CME feed. TradingView builds the footprint and decides which trades count as buys or sells, so numbers can differ from dedicated order flow platforms. There is no order book data, and CME data on TradingView is delayed unless you have a real time CME subscription. Use these for context, not as exchange grade order flow."
 };
+const FEATURED = ["crt_projector", "checklist_strat", "auto_tf_rsi"];
+
 const SCRIPTS = [
-  { file: "auto_tf_rsi", name: "Auto-TF Ultimate RSI", short: "Auto RSI", cat: "Bias & Momentum", status: "ok", tf: "Any · auto-switching",
-    desc: "One RSI pane that changes its settings with the chart timeframe: BIAS 14/9 (80/20) on 1H and up, SETUP 10/7 (65/35) on 6–59m, ENTRY 8/5 (75/25) on 5m and below. Ultimate (augmented) formula, gradient fills, entry dots, and alerts.",
-    note: "Formula and style adapted from Ultimate RSI [LuxAlgo], CC BY-NC-SA 4.0. Free and non-commercial only; keep the credit at the top." },
-  { file: "mtf_bias_dashboard", name: "MTF Bias Dashboard", short: "MTF Bias", cat: "Bias & Momentum", status: "beta", tf: "Any · 1m → Daily table",
-    desc: "A top-right table with trend, Ultimate RSI, and momentum for six timeframes, an HTF bias verdict from 1H, 4H, and Daily, and a volatility read. Alerts when the HTF bias turns fully bullish or bearish." },
-  { file: "checklist_strat", name: "Checklist Strat", short: "Checklist Strat", cat: "Entries & Strategy", status: "beta", tf: "1m / 5m entries",
-    desc: "Automates the four-box entry checklist: 4H bias, a CRT sweep, a PD array (FVG, iFVG, OB, or BB) in the OTE, and the RSI trigger. CRT timeframe switches with the chart, a live checklist table shows each box, and LONG/SHORT labels come with stop and targets." },
-  { file: "crt_projector", name: "CRT Projector", short: "CRT Projector", cat: "Entries & Strategy", status: "beta", tf: "1m / 5m · 30m, 1H, 4H CRT",
-    desc: "Candle Range Theory on three timeframes. Projects the 30m, 1H, and 4H candles to the right of price, draws CRH/CRL with EX1, EX2, and EXIT3, boxes the manipulation and SP zones, marks FVGs, iFVGs, and breakers inside each CRT, and fires entries with a risk/reward box." },
-  { file: "scalp_suite", name: "Scalp Suite", short: "Scalp Suite", cat: "Entries & Strategy", status: "beta", tf: "5m",
-    desc: "All-in-one: rule-based LONG/SHORT signals, entry, stop, and three take-profits mapped to resting liquidity, the MTF dashboard, previous session highs and lows, smart candles for reversals and consolidation, and a performance box." },
-  { file: "bt_ote_crt", name: "Backtest: OTE vs CRT vs Paired", short: "BT OTE/CRT", cat: "Entries & Strategy", status: "beta", tf: "Strategy Tester · 1m / 5m",
-    desc: "A Strategy Tester version of the two entry models. Switch Model between OTE only, CRT only, and Paired to compare win rate, average win and loss in R, realized risk/reward, and expectancy." },
-  { file: "fib_retracement", name: "Auto Fib Retracement", short: "Auto Fib", cat: "Levels & Liquidity", status: "ok", tf: "Any",
-    desc: "Automatic fib retracement anchored to pivots, the highest/lowest of N bars, or the prior session. Levels 0, 0.5, 0.62, 0.705, 0.79, and 1, a shaded 0.705–0.79 zone, centered labels, and an alert at the 0.62." },
-  { file: "dol_pot", name: "DOL + Probability of Touch", short: "DOL", cat: "Levels & Liquidity", status: "ok", tf: "Any",
-    desc: "Draw on Liquidity: PDH/PDL, PWH/PWL, Asia and London session highs and lows, and unswept BSL/SSL swings, an HTF bias, and the nearest draw in that direction, with a probability-of-touch reading for every level." },
-  { file: "scalp_levels_smt", name: "NQ Scalp Levels + SMT", short: "Scalp Levels", cat: "Levels & Liquidity", status: "beta", tf: "15s – 5m",
-    data: "The volume profile, POC, and LVNs are estimated from the chart's candles on TradingView, not tick-by-tick CME data.",
-    desc: "00:00 and 03:00 New York opens, previous day and week highs and lows, developing POC, value area, and LVNs, manual options levels (call wall, put wall, gamma flip), and SMT divergence against ES." },
-  { file: "nq_volume_bubbles_orderflow", name: "NQ Volume Bubbles + Order Flow", short: "NQ Flow", cat: "Order Flow", status: "ok", premium: true, tf: "Any · NQ1! / MNQ1!",
-    data: "Based on TradingView footprint data, not tick-by-tick CME data. The 4H zones are rebuilt from the chart's own footprint rows.",
-    desc: "Footprint-based volume bubbles at the POC and the strongest buy/sell imbalance zones, built from the 4H and shown on every lower timeframe. Auto row sizing, age and distance cleanup, and alerts." },
-  { file: "nq_delta_cvd", name: "NQ Delta + CVD", short: "Delta/CVD", cat: "Order Flow", status: "ok", premium: true, tf: "Any · NQ1! / MNQ1!",
-    data: "Based on TradingView footprint data, not tick-by-tick CME data. Delta values may differ from other platforms.",
-    desc: "A companion pane to NQ Flow: bar delta or cumulative volume delta from footprint data, with a CVD reset each session or never." },
-  { file: "triple_profile", name: "Triple Profile", short: "3 Profiles", cat: "Order Flow", status: "beta", premium: true, tf: "Any · NQ1! / MNQ1!",
+  { file: "auto_tf_rsi", name: "Auto-TF Ultimate RSI", alias: "ATRSI", cat: "Bias & Momentum", sub: "Oscillators", place: "Own pane", status: "ok", tf: "Any, switches with the chart", art: "rsi", updated: "2026-12-13",
+    concepts: ["RSI", "Momentum", "Multi timeframe"],
+    desc: "One RSI pane that changes its settings with the chart timeframe: BIAS 14/9 (80/20) on 1H and up, SETUP 10/7 (65/35) on 6 to 59m, ENTRY 8/5 (75/25) on 5m and below. Ultimate (augmented) formula, gradient fills, entry dots, and alerts.",
+    read: "Read the label first: BIAS, SETUP or ENTRY tells you which job the chart timeframe is doing. A cross of the signal line out of a pullback zone is the trigger; a cross in the middle of the range is noise.",
+    defaults: [["Bias RSI / signal", "14 / 9"], ["Bias levels", "80 / 20"], ["Setup RSI / signal", "10 / 7"], ["Setup pullback zones", "65 / 35"], ["Entry RSI / signal", "8 / 5"]],
+    note: "Formula and style adapted from Ultimate RSI [LuxAlgo], CC BY-NC-SA 4.0. Free and non commercial only; keep the credit at the top." },
+  { file: "mtf_bias_dashboard", name: "MTF Bias Dashboard", alias: "MTFB", cat: "Bias & Momentum", sub: "Dashboards", place: "On chart", status: "beta", tf: "Any, 1m to Daily table", art: "table", updated: "2026-12-13",
+    concepts: ["Higher timeframe bias", "Trend", "RSI", "Multi timeframe"],
+    desc: "A top right table with trend, Ultimate RSI, and momentum for six timeframes, an HTF bias verdict from 1H, 4H, and Daily, and a volatility read. Alerts when the HTF bias turns fully bullish or bearish.",
+    read: "Start from the bottom three rows. When 1H, 4H and Daily agree, trade the lower timeframes in that direction only. Mixed rows mean range conditions: smaller size, quicker targets.",
+    defaults: [["Rows", "1, 5, 15, 60, 240, D"], ["Fast / slow EMA", "20 / 50"], ["RSI formula", "Ultimate (augmented)"]] },
+  { file: "checklist_strat", name: "Checklist Strat", alias: "CHK", cat: "Entries & Strategy", sub: "Checklists", place: "On chart", status: "beta", tf: "1m and 5m entries", art: "checklist", updated: "2026-12-13",
+    concepts: ["Candle Range Theory", "OTE", "FVG", "Inverse FVG", "Order blocks", "Breakers", "RSI", "Higher timeframe bias"],
+    desc: "Automates the four box entry checklist: 4H bias, a CRT sweep, a PD array (FVG, iFVG, OB, or BB) in the OTE, and the RSI trigger. The CRT timeframe switches with the chart, a live checklist table shows each box, and LONG and SHORT labels come with stop and targets.",
+    read: "The table ticks each box as it is met. A signal only prints when all four are ticked; three of four means watch, not trade. The stop sits beyond the sweep and the targets are the CRT levels.",
+    defaults: [["CRT timeframe", "Auto"], ["Setup expires after", "2 CRT candles"], ["PD arrays", "FVG, iFVG, OB, BB"], ["RSI trigger window", "5 bars"], ["Swing strength", "3"]] },
+  { file: "crt_projector", name: "CRT Projector", alias: "CRT", cat: "Entries & Strategy", sub: "Candle Range Theory", place: "On chart", status: "beta", tf: "1m and 5m, with 30m, 1H, 4H CRT", art: "crt", updated: "2026-12-13",
+    concepts: ["Candle Range Theory", "Liquidity sweep", "FVG", "Inverse FVG", "Breakers", "Multi timeframe"],
+    desc: "Candle Range Theory on three timeframes. Projects the 30m, 1H, and 4H candles to the right of price, draws CRH and CRL with EX1, EX2, and EXIT3, boxes the manipulation and SP zones, marks FVGs, iFVGs, and breakers inside each CRT, and fires entries with a risk and reward box.",
+    read: "A CRT is live after the next candle sweeps one side of the range and closes back inside. EX1 is the 50%, EX2 the range open, EXIT3 the far side. The projected candles show where each higher timeframe candle stands right now.",
+    defaults: [["CRT timeframes", "30m, 1H, 4H"], ["Setup expires after", "2 HTF candles"], ["Target", "EX2 (range open)"], ["Stop buffer", "4 ticks"], ["Entries kept", "4"]] },
+  { file: "scalp_suite", name: "Scalp Suite", alias: "SCS", cat: "Entries & Strategy", sub: "Signals", place: "On chart", status: "beta", tf: "5m", art: "suite", updated: "2026-12-13",
+    concepts: ["Signals", "Liquidity", "Higher timeframe bias", "RSI", "Sessions"],
+    desc: "All in one: rule based LONG and SHORT signals, entry, stop, and three take profits mapped to resting liquidity, the MTF dashboard, previous session highs and lows, smart candles for reversals and consolidation, and a performance box.",
+    read: "Signals follow the HTF bias by default. The box shows risk in red and the three targets in green; TP1 is at least 1R. Skip a signal when the stop is wider than 3 ATR.",
+    defaults: [["Mode", "Precise (pullback + RSI)"], ["Only with HTF bias", "On"], ["Stop buffer", "4 ticks"], ["Max stop width", "3.0 x ATR"], ["TP1 at least", "1.0R"]] },
+  { file: "bt_ote_crt", name: "Backtest: OTE vs CRT vs Paired", alias: "BT", cat: "Entries & Strategy", sub: "Backtests", place: "On chart", status: "beta", tf: "Strategy Tester, 1m and 5m", art: "backtest", updated: "2026-12-13",
+    concepts: ["Backtesting", "Candle Range Theory", "OTE"],
+    desc: "A Strategy Tester version of the two entry models. Switch Model between OTE only, CRT only, and Paired to compare win rate, average win and loss in R, realized risk and reward, and expectancy.",
+    read: "Run it in the Strategy Tester with Deep Backtesting over a year. Compare models on the same dates, and trust expectancy in R over win rate.",
+    defaults: [["Model", "Paired (CRT + OTE)"], ["Time stop", "30 minutes"], ["Require 4H bias", "On"], ["Minimum planned R", "1.0"], ["CRT timeframe", "Auto"]] },
+  { file: "fib_retracement", name: "Auto Fib Retracement", alias: "FIB", cat: "Levels & Liquidity", sub: "Fibonacci", place: "On chart", status: "ok", tf: "Any", art: "fib", updated: "2026-12-13",
+    concepts: ["Fibonacci", "OTE"],
+    desc: "Automatic fib retracement anchored to pivots, the highest and lowest of N bars, or the prior session. Levels 0, 0.5, 0.62, 0.705, 0.79, and 1, a shaded 0.705 to 0.79 zone, centered labels, and an alert at the 0.62.",
+    read: "The shaded band is the OTE. A pullback that holds inside it with a reaction is the entry area; a close through the 1 level means the leg failed.",
+    defaults: [["Anchor", "Pivots"], ["Pivot lookback", "10 bars each side"], ["Levels", "0, 0.5, 0.62, 0.705, 0.79, 1"], ["Labels", "Centered, small"]] },
+  { file: "dol_pot", name: "DOL + Probability of Touch", alias: "DOL", cat: "Levels & Liquidity", sub: "Liquidity", place: "On chart", status: "ok", tf: "Any", art: "dol", updated: "2026-12-13",
+    concepts: ["Liquidity", "Draw on liquidity", "Sessions", "Higher timeframe bias"],
+    desc: "Draw on Liquidity: PDH and PDL, PWH and PWL, Asia and London session highs and lows, and unswept BSL and SSL swings, an HTF bias, and the nearest draw in that direction, with a probability of touch reading for every level.",
+    read: "The highlighted level is the nearest draw in the bias direction. The percentage is how often price has touched a level that far away in the time left; treat it as context, not a forecast.",
+    defaults: [["Bias", "Auto (HTF)"], ["Bias timeframe", "Daily"], ["Levels", "PDH/PDL, PWH/PWL, Asia, London, swings"], ["Session time zone", "New York"], ["Swing strength", "10 bars"]] },
+  { file: "scalp_levels_smt", name: "NQ Scalp Levels + SMT", alias: "SLS", cat: "Levels & Liquidity", sub: "SMT and Opens", place: "On chart", status: "beta", tf: "15s to 5m", art: "smt", updated: "2026-12-13",
+    concepts: ["SMT divergence", "Sessions", "Volume profile", "Gamma levels", "Liquidity"],
+    data: "The volume profile, POC, and LVNs are estimated from the chart's candles on TradingView, not tick by tick CME data.",
+    desc: "00:00 and 03:00 New York opens, previous day and week highs and lows, developing POC, value area, and LVNs, manual options levels (call wall, put wall, gamma flip), and SMT divergence against ES.",
+    read: "SMT marks print when NQ makes a new swing extreme and ES does not, or the reverse. Read them at a level: an SMT at the prior day high is worth more than one in the middle of the range.",
+    defaults: [["Opens", "00:00 and 03:00 New York"], ["Previous day and week", "On"], ["POC and LVNs", "Day and week"], ["SMT symbol", "ES"]] },
+  { file: "nq_volume_bubbles_orderflow", name: "NQ Volume Bubbles + Order Flow", alias: "NQF", cat: "Order Flow", sub: "Footprint", place: "On chart", status: "ok", premium: true, tf: "Any, NQ1! or MNQ1!", art: "bubbles", updated: "2026-12-13",
+    concepts: ["Footprint", "Volume", "Imbalance", "Absorption"],
+    data: "Based on TradingView footprint data, not tick by tick CME data. The 4H zones are rebuilt from the chart's own footprint rows.",
+    desc: "Footprint based volume bubbles at the POC and the strongest buy and sell imbalance zones, built from the 4H and shown on every lower timeframe. Auto row sizing, age and distance cleanup, and alerts.",
+    read: "Bigger bubbles mean more volume than usual at that price. A large bubble at a level that price then rejects is absorption; one that price runs through is initiative.",
+    defaults: [["Row size", "Auto"], ["Value area", "70%"], ["Imbalance threshold", "200%"], ["Bubble minimum", "2.0 z-score"], ["Bubbles kept", "60"]] },
+  { file: "nq_delta_cvd", name: "NQ Delta + CVD", alias: "CVD", cat: "Order Flow", sub: "Delta", place: "Own pane", status: "ok", premium: true, tf: "Any, NQ1! or MNQ1!", art: "delta", updated: "2026-12-13",
+    concepts: ["Delta", "Footprint", "Divergence"],
+    data: "Based on TradingView footprint data, not tick by tick CME data. Delta values may differ from other platforms.",
+    desc: "A companion pane to NQ Flow: bar delta or cumulative volume delta from footprint data, with a CVD reset each session or never.",
+    read: "Bars show aggressive buying minus selling. When price makes a new high and CVD does not, buyers are not following through.",
+    defaults: [["Show", "Bar delta"], ["CVD reset", "Each session"], ["Ticks per row", "4"], ["Delta average", "Off (14)"]] },
+  { file: "triple_profile", name: "Triple Profile", alias: "3P", cat: "Order Flow", sub: "Profiles", place: "On chart", status: "beta", premium: true, tf: "Any, NQ1! or MNQ1!", art: "profile", updated: "2026-12-13",
+    concepts: ["Volume profile", "TPO", "Delta", "Absorption"],
     data: "Delta uses TradingView footprint data. The volume and TPO profiles are estimated from the chart's candles, not tick data.",
-    desc: "Volume, delta, and TPO session profiles side by side, with levels drawn where thin volume, single prints, and delta outliers line up, plus absorption bubbles." }
+    desc: "Volume, delta, and TPO session profiles side by side, with levels drawn where thin volume, single prints, and delta outliers line up, plus absorption bubbles.",
+    read: "Levels print only where at least two profiles agree. Thin volume plus single prints is a level price tends to move through quickly; a delta outlier there is where it may stop.",
+    defaults: [["Row size", "8 ticks"], ["TPO period", "30 minutes"], ["Profile resets", "Daily"], ["Value area", "70%"], ["Footprint imbalance", "300%"]] }
 ];
 
-const $ = (s) => document.querySelector(s);
-const cache = {};
-let cat = "All", q = "";
+// ---------------------------------------------------------------- preview art (drawn, no images)
+const C = { up: "#6EE7B7", dn: "#F08FA6", lil: "#C9B3F0", sky: "#9CC8FF", amb: "#FFC98A", grid: "rgba(255,255,255,0.06)", txt: "rgba(232,234,242,0.55)" };
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function walk(r, n, drift, vol) { let p = 100; const out = []; for (let i = 0; i < n; i++) { const o = p, c = o + (r() - 0.5 + drift) * vol; out.push({ o, c, h: Math.max(o, c) + r() * vol * 0.45, l: Math.min(o, c) - r() * vol * 0.45 }); p = c; } return out; }
+function scaler(bars, y0, y1, pad) { let lo = Infinity, hi = -Infinity; bars.forEach((b) => { lo = Math.min(lo, b.l); hi = Math.max(hi, b.h); }); const p = (hi - lo) * (pad || 0.08); lo -= p; hi += p; return { y: (v) => y1 - (v - lo) / (hi - lo) * (y1 - y0), lo, hi }; }
+function candles(bars, x0, x1, sc, op) {
+  const w = (x1 - x0) / bars.length; let s = "";
+  bars.forEach((b, i) => { const x = x0 + i * w + w / 2, col = b.c >= b.o ? C.up : C.dn, yt = sc.y(Math.max(b.o, b.c)), yb = sc.y(Math.min(b.o, b.c));
+    s += `<line x1="${x}" x2="${x}" y1="${sc.y(b.h)}" y2="${sc.y(b.l)}" stroke="${col}" stroke-width="1" opacity="${op || 0.9}"/>` +
+         `<rect x="${x - w * 0.32}" y="${yt}" width="${w * 0.64}" height="${Math.max(1, yb - yt)}" fill="${col}" opacity="${op || 0.9}"/>`; });
+  return s;
+}
+function hline(y, x0, x1, col, dash, op) { return `<line x1="${x0}" x2="${x1}" y1="${y}" y2="${y}" stroke="${col}" stroke-width="1" ${dash ? 'stroke-dasharray="4 3"' : ""} opacity="${op || 0.9}"/>`; }
+function label(x, y, t, col, anchor) { return `<text x="${x}" y="${y}" fill="${col || C.txt}" font-family="JetBrains Mono, monospace" font-size="8" text-anchor="${anchor || "start"}">${t}</text>`; }
+function bggrid() { let s = ""; for (let x = 40; x < 320; x += 40) s += `<line x1="${x}" x2="${x}" y1="0" y2="180" stroke="${C.grid}"/>`; for (let y = 30; y < 180; y += 30) s += `<line x1="0" x2="320" y1="${y}" y2="${y}" stroke="${C.grid}"/>`; return s; }
 
+function art(s, i) {
+  const r = rng(97 + i * 131); let g = bggrid();
+  switch (s.art) {
+    case "rsi": { const b = walk(r, 40, 0.06, 4), sc = scaler(b, 8, 100); g += candles(b, 10, 310, sc);
+      let pts = []; for (let k = 0; k < 40; k++) { const v = Math.max(12, Math.min(88, 50 + 34 * Math.sin(k / 4.2 + 1) + (r() - 0.5) * 10)); pts.push([10 + k * 7.5 + 3.7, 172 - v * 0.62]); }
+      g += hline(172 - 70 * 0.62, 10, 310, C.lil, true, 0.5) + hline(172 - 30 * 0.62, 10, 310, C.lil, true, 0.5) + hline(106, 0, 320, "rgba(255,255,255,0.12)");
+      g += `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${C.lil}" stroke-width="1.6"/>`;
+      g += `<polyline points="${pts.map((p, k) => [p[0], p[1] + 4 * Math.sin(k)].join(",")).join(" ")}" fill="none" stroke="${C.amb}" stroke-width="1" opacity="0.7"/>`;
+      return g + label(14, 118, "ENTRY 8/5", C.lil); }
+    case "table": { const b = walk(r, 40, 0.04, 4), sc = scaler(b, 14, 170); g += candles(b, 10, 210, sc, 0.75);
+      g += `<rect x="214" y="14" width="98" height="132" rx="6" fill="#121A30" stroke="rgba(255,255,255,0.14)"/>`;
+      ["1m", "5m", "15m", "1H", "4H", "D"].forEach((t, k) => { const y = 34 + k * 18; g += label(222, y + 3, t);
+        [0, 1, 2].forEach((c) => { const up = r() > 0.38; g += `<rect x="${248 + c * 20}" y="${y - 6}" width="16" height="11" rx="2" fill="${up ? C.up : C.dn}" opacity="${0.35 + r() * 0.5}"/>`; }); });
+      return g + label(222, 158, "HTF BULL", C.up); }
+    case "checklist": { const b = walk(r, 40, -0.02, 4), sc = scaler(b, 12, 170); g += candles(b, 10, 310, sc, 0.8);
+      g += `<rect x="14" y="14" width="96" height="78" rx="6" fill="#121A30" stroke="rgba(255,255,255,0.14)"/>`;
+      ["4H BIAS", "CRT SWEEP", "PD IN OTE", "RSI"].forEach((t, k) => { const y = 32 + k * 16, ok = k < 3 || r() > 0.5;
+        g += `<path d="M22 ${y - 3} l3 3 l6 -6" stroke="${ok ? C.up : "rgba(255,255,255,0.25)"}" stroke-width="1.6" fill="none"/>` + label(36, y + 1, t, ok ? "rgba(232,234,242,0.85)" : C.txt); });
+      const last = b[b.length - 6]; g += `<rect x="232" y="${sc.y(last.l) + 6}" width="38" height="14" rx="4" fill="${C.up}"/>` + label(251, sc.y(last.l) + 16, "LONG", "#0D1222", "middle");
+      return g; }
+    case "crt": { const b = walk(r, 30, 0.0, 5), sc = scaler(b, 16, 170, 0.18); const hi = Math.max(...b.slice(6, 14).map((x) => x.h)), lo = Math.min(...b.slice(6, 14).map((x) => x.l));
+      g += `<rect x="58" y="${sc.y(hi)}" width="170" height="${sc.y(lo) - sc.y(hi)}" fill="${C.lil}" opacity="0.08" stroke="${C.lil}" stroke-opacity="0.35"/>`;
+      g += candles(b, 10, 230, sc) + hline(sc.y(hi), 58, 312, C.lil, true) + hline(sc.y(lo), 58, 312, C.lil, true) + hline(sc.y((hi + lo) / 2), 58, 312, C.amb, true, 0.7);
+      [0, 1, 2].forEach((k) => { const x = 246 + k * 22, o = lo + (hi - lo) * (0.3 + r() * 0.4), c = o + (r() - 0.5) * (hi - lo) * 0.5; const yt = sc.y(Math.max(o, c)), yb = sc.y(Math.min(o, c));
+        g += `<line x1="${x}" x2="${x}" y1="${yt - 10}" y2="${yb + 10}" stroke="${C.lil}" opacity="0.7"/><rect x="${x - 6}" y="${yt}" width="12" height="${Math.max(4, yb - yt)}" fill="none" stroke="${C.lil}" stroke-width="1.2"/>`; });
+      return g + label(312, sc.y(hi) - 4, "CRH", C.lil, "end") + label(312, sc.y(lo) + 10, "CRL", C.lil, "end") + label(312, sc.y((hi + lo) / 2) - 4, "EX1", C.amb, "end"); }
+    case "suite": { const b = walk(r, 34, -0.005, 4), sc = scaler(b, 40, 150, 0.05); g += candles(b, 10, 220, sc); const e = b[b.length - 1].c, rk = (sc.hi - sc.lo) * 0.12;
+      g += `<rect x="222" y="${sc.y(e + rk * 2.6)}" width="90" height="${sc.y(e) - sc.y(e + rk * 2.6)}" fill="${C.up}" opacity="0.13"/><rect x="222" y="${sc.y(e)}" width="90" height="${sc.y(e - rk) - sc.y(e)}" fill="${C.dn}" opacity="0.16"/>`;
+      g += hline(sc.y(e), 222, 312, "#fff", false, 0.6); [1, 1.8, 2.6].forEach((m, k) => { g += hline(sc.y(e + rk * m), 222, 312, C.up, true, 0.8) + label(310, sc.y(e + rk * m) - 3, "TP" + (k + 1), C.up, "end"); });
+      return g + hline(sc.y(e - rk), 222, 312, C.dn, true) + label(310, sc.y(e - rk) + 10, "SL", C.dn, "end"); }
+    case "backtest": { let eq = 140, pts = []; for (let k = 0; k <= 40; k++) { pts.push([12 + k * 7.4, eq]); eq += (r() < 0.64 ? -1 : 1) * (4 + r() * 6) * (r() < 0.64 ? 1 : 0.55); eq = Math.max(18, eq); }
+      g += `<polygon points="12,150 ${pts.map((p) => p.join(",")).join(" ")} 308,150" fill="${C.lil}" opacity="0.1"/><polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${C.lil}" stroke-width="1.8"/>`;
+      for (let k = 0; k < 40; k++) { const w = r() < 0.64, h = 4 + r() * 14; g += `<rect x="${14 + k * 7.4}" y="${w ? 166 - h : 166}" width="5" height="${h}" fill="${w ? C.up : C.dn}" opacity="0.8"/>`; }
+      return g + hline(166, 10, 310, "rgba(255,255,255,0.2)") + label(14, 22, "WIN 64%  PF 3.09", C.lil); }
+    case "fib": { const b = walk(r, 40, 0.09, 4), sc = scaler(b, 12, 170, 0.06); const hi = sc.hi, lo = sc.lo, lv = (p) => sc.y(hi - (hi - lo) * p);
+      g += `<rect x="10" y="${lv(0.705)}" width="300" height="${lv(0.79) - lv(0.705)}" fill="${C.amb}" opacity="0.14"/>`; g += candles(b, 10, 310, sc, 0.85);
+      [0, 0.5, 0.62, 0.705, 0.79, 1].forEach((p) => { const col = p === 0.705 || p === 0.79 ? C.amb : C.lil; g += hline(lv(p), 10, 310, col, p !== 0 && p !== 1, 0.75) + label(312, lv(p) + 3, String(p), col, "end"); });
+      return g; }
+    case "dol": { const b = walk(r, 40, -0.01, 4), sc = scaler(b, 12, 170, 0.28); g += candles(b, 10, 250, sc);
+      [["PDH", 0.9, C.up], ["BSL", 0.78, C.sky], ["SSL", 0.2, C.sky], ["PDL", 0.08, C.dn]].forEach(([t, p, col]) => { const y = 12 + (1 - p) * 158; const pct = Math.round(30 + r() * 60);
+        g += hline(y, 10, 270, col, true, 0.85) + `<rect x="272" y="${y - 7}" width="42" height="14" rx="7" fill="${col}" opacity="0.18"/>` + label(293, y + 3, t + " " + pct + "%", col, "middle"); });
+      return g; }
+    case "smt": { const a = walk(r, 40, 0.0, 4), sc = scaler(a, 12, 170); const r2 = rng(5 + i); const e = a.map((x) => ({ c: x.c + (r2() - 0.5) * 6 + 8 }));
+      g += candles(a, 10, 310, sc, 0.85); g += `<polyline points="${e.map((x, k) => [10 + k * 7.5 + 3.7, sc.y(x.c) - 18].join(",")).join(" ")}" fill="none" stroke="${C.sky}" stroke-width="1.2" opacity="0.65"/>`;
+      const k1 = 12, k2 = 30; g += `<line x1="${10 + k1 * 7.5 + 3.7}" y1="${sc.y(a[k1].h) - 4}" x2="${10 + k2 * 7.5 + 3.7}" y2="${sc.y(a[k2].h) - 4}" stroke="${C.amb}" stroke-width="1.4"/>` + label(10 + k2 * 7.5 + 8, sc.y(a[k2].h) - 6, "SMT", C.amb);
+      return g + hline(40, 10, 310, C.lil, true, 0.5) + label(14, 36, "00:00 OPEN", C.lil); }
+    case "bubbles": { const b = walk(r, 40, 0.02, 4), sc = scaler(b, 12, 170); g += candles(b, 10, 310, sc, 0.45);
+      for (let k = 0; k < 14; k++) { const j = Math.floor(r() * 40), bb = b[j], buy = bb.c >= bb.o, rad = 4 + r() * 15;
+        g += `<circle cx="${10 + j * 7.5 + 3.7}" cy="${sc.y((bb.h + bb.l) / 2)}" r="${rad}" fill="${buy ? C.up : C.dn}" opacity="0.28" stroke="${buy ? C.up : C.dn}" stroke-opacity="0.7"/>`; }
+      return g; }
+    case "delta": { let cvd = 0, pts = []; for (let k = 0; k < 40; k++) { const d = (r() - 0.46) * 30; cvd += d; const x = 12 + k * 7.4;
+        g += `<rect x="${x}" y="${d > 0 ? 120 - d : 120}" width="5" height="${Math.abs(d)}" fill="${d > 0 ? C.up : C.dn}" opacity="0.8"/>`; pts.push([x + 2.5, 70 - cvd * 0.55]); }
+      return g + hline(120, 10, 310, "rgba(255,255,255,0.2)") + `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${C.lil}" stroke-width="1.6"/>` + label(14, 22, "CVD", C.lil); }
+    case "profile": { const b = walk(r, 30, 0.01, 4), sc = scaler(b, 12, 170); g += candles(b, 10, 200, sc, 0.8); const rows = 22, h = 158 / rows; let maxI = 0, vals = [];
+      for (let k = 0; k < rows; k++) { const v = Math.exp(-Math.pow((k - rows * 0.55) / 5, 2)) + r() * 0.35; vals.push(v); if (v > vals[maxI]) maxI = k; }
+      const mx = vals[maxI]; vals.forEach((v, k) => { const w = v / mx * 100, y = 12 + k * h; g += `<rect x="${310 - w}" y="${y + 0.6}" width="${w}" height="${h - 1.2}" fill="${k === maxI ? C.lil : "rgba(156,200,255,0.35)"}"/>`; });
+      return g + hline(12 + maxI * h + h / 2, 10, 310, C.lil, true, 0.7) + label(14, 12 + maxI * h + h / 2 - 3, "POC", C.lil); }
+  }
+  return g;
+}
+function svgFor(s, i) { return `<svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${s.name} preview">${art(s, i)}</svg>`; }
+
+// ---------------------------------------------------------------- state
+const $ = (x) => document.querySelector(x);
+const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+let favs = new Set(store.get("rjl.scripts.favs", []));
+let recent = store.get("rjl.scripts.recent", []);
+let layout = store.get("rjl.scripts.layout", "grid");
+let sort = "relevant", sub = "All";
+let view = "discover", query = "", selected = null, list = [], shuffleSeed = 1;
+const cache = {};
+const idx = (s) => SCRIPTS.indexOf(s);
+const byFile = (f) => SCRIPTS.find((s) => s.file === f);
+const fmtDate = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const plural = (n) => n + (n === 1 ? " script" : " scripts");
+const CONCEPTS = (() => { const m = new Map(); SCRIPTS.forEach((s) => s.concepts.forEach((c) => m.set(c, (m.get(c) || 0) + 1))); return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); })();
+
+const ICON = {
+  star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  compass: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>',
+  rows: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 6h14M5 12h14M5 18h14"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 4 8 4-8 4-8-4z"/><path d="m4 12 8 4 8-4M4 16l8 4 8-4"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
+  flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9.5 4h5M10.5 4v5L5.5 18a1.5 1.5 0 0 0 1.3 2h10.4a1.5 1.5 0 0 0 1.3-2l-5-9V4"/></svg>',
+  wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 14c2.5 0 2.5-6 5-6s2.5 8 5 8 2.5-6 5-6 2 3 3 3"/></svg>',
+  target: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/></svg>',
+  levels: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h16" stroke-dasharray="3 2"/></svg>',
+  bars: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 20V11M10 20V5M14 20v-7M18 20V8"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="m9 6 6 6-6 6"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="15" height="15"><path d="M4 7h3.5c4 0 5 10 9 10H20M17 14l3 3-3 3M4 17h3.5c1.5 0 2.5-1.3 3.3-3M17 4l3 3-3 3M13.2 10c.8-1.7 1.8-3 3.3-3H20"/></svg>'
+};
+const CAT_ICON = { "Bias & Momentum": "wave", "Entries & Strategy": "target", "Levels & Liquidity": "levels", "Order Flow": "bars" };
+const CAT_LINE = { "Bias & Momentum": "Which way, and how strong", "Entries & Strategy": "Setups, signals and tests", "Levels & Liquidity": "Where price is drawn to", "Order Flow": "Who is in control" };
+
+// ---------------------------------------------------------------- sidebar
+function navItems() {
+  return [
+    { h: "Yours" },
+    { id: "fav", icon: "star", label: "Favorites", n: favs.size },
+    { id: "recent", icon: "clock", label: "Recently Viewed", n: recent.length },
+    { h: "Library" },
+    { id: "discover", icon: "compass", label: "Discover" },
+    { id: "all", icon: "grid", label: "All Scripts", n: SCRIPTS.length },
+    { id: "concepts", icon: "layers", label: "Concepts", n: CONCEPTS.length },
+    { id: "ok", icon: "check", label: "Verified", n: SCRIPTS.filter((s) => s.status === "ok").length },
+    { id: "beta", icon: "flask", label: "Beta", n: SCRIPTS.filter((s) => s.status === "beta").length },
+    { h: "Families" },
+    ...CATS.map((c) => ({ id: "cat:" + c, icon: CAT_ICON[c], label: c, n: SCRIPTS.filter((s) => s.cat === c).length }))
+  ];
+}
+function go(v) { view = v; query = ""; sub = "All"; sort = "relevant"; $("#q").value = ""; render(); $("#view").scrollTop = 0; window.scrollTo(0, 0); }
+function renderSide() {
+  const side = $("#side"); side.innerHTML = "";
+  const onId = view.startsWith("concept:") ? "concepts" : view;
+  navItems().forEach((it) => {
+    if (it.h) { const h = document.createElement("h6"); h.textContent = it.h; side.appendChild(h); return; }
+    const b = document.createElement("button"); b.className = "navi" + (onId === it.id && !query ? " on" : "");
+    b.innerHTML = ICON[it.icon] + '<span class="l"></span>' + (it.n !== undefined ? '<span class="n"></span>' : "");
+    b.querySelector(".l").textContent = it.label; if (it.n !== undefined) b.querySelector(".n").textContent = it.n;
+    b.onclick = () => go(it.id);
+    side.appendChild(b);
+  });
+  const f = document.createElement("div"); f.className = "side-foot";
+  f.innerHTML = "<b>Pine Script v6.</b> Copy a script, paste it into TradingView's Pine Editor, save, and add it to the chart. For education and chart analysis, not financial advice.";
+  side.appendChild(f);
+}
+
+// ---------------------------------------------------------------- cards, rows and views
+function hoverPreview(el, s) { el.addEventListener("mouseenter", () => { if (matchMedia("(hover: hover) and (min-width: 901px)").matches && selected !== s) { selected = s; markSel(); renderDetail(); } }); }
+function starBtn(s) {
+  const b = document.createElement("button"); b.className = "star"; b.innerHTML = ICON.star; b.setAttribute("aria-label", "Favorite " + s.name);
+  b.classList.toggle("on", favs.has(s.file)); b.setAttribute("aria-pressed", favs.has(s.file));
+  b.onclick = (e) => { e.stopPropagation(); toggleFav(s); }; return b;
+}
+function card(s) {
+  const el = document.createElement("div"); el.className = "card"; el.tabIndex = 0; el.setAttribute("role", "button");
+  el.setAttribute("aria-label", s.name + ", " + s.cat); el.dataset.file = s.file;
+  el.innerHTML = '<div class="thumb">' + svgFor(s, idx(s)) + '</div><div class="cbody"><div class="ctag"><span class="st"></span><span class="pr"></span></div><div class="cname"></div><div class="cmeta"></div></div>';
+  const st = el.querySelector(".st"); st.className = s.status === "ok" ? "ok" : "beta"; st.textContent = s.status === "ok" ? "Verified" : "Beta";
+  el.querySelector(".pr").textContent = s.premium ? "Premium data" : "";
+  el.querySelector(".cname").textContent = s.name;
+  el.querySelector(".cmeta").textContent = s.cat + " · " + fmtDate(s.updated);
+  el.appendChild(starBtn(s));
+  el.onclick = () => select(s, true); el.ondblclick = () => copyScript(s); hoverPreview(el, s);
+  return el;
+}
+function row(s) {
+  const el = document.createElement("div"); el.className = "row"; el.tabIndex = 0; el.setAttribute("role", "button"); el.dataset.file = s.file;
+  el.innerHTML = '<span class="rname"></span><span class="ralias"></span><span class="rst"></span><span class="rplace"></span>';
+  el.querySelector(".rname").textContent = s.name; el.querySelector(".ralias").textContent = s.alias;
+  const st = el.querySelector(".rst"); st.textContent = s.status === "ok" ? "Verified" : "Beta"; st.classList.add(s.status === "ok" ? "ok" : "beta");
+  el.querySelector(".rplace").textContent = s.place;
+  const star = starBtn(s); star.classList.add("rstar"); el.appendChild(star);
+  el.onclick = () => select(s, true); el.ondblclick = () => copyScript(s); hoverPreview(el, s);
+  return el;
+}
+function head(title, subtitle, extra) {
+  const h = document.createElement("div"); h.className = "vhead";
+  h.innerHTML = "<h2></h2><span class='sub'></span>"; h.querySelector("h2").textContent = title; h.querySelector(".sub").textContent = subtitle || "";
+  if (extra) h.appendChild(extra); $("#view").appendChild(h); return h;
+}
+function tools(opts) {
+  const t = document.createElement("div"); t.className = "vtools";
+  if (opts.subs && opts.subs.length > 1) {
+    const chips = document.createElement("div"); chips.className = "subchips";
+    ["All"].concat(opts.subs).forEach((x) => { const b = document.createElement("button"); b.className = "subchip" + (sub === x ? " on" : ""); b.textContent = x; b.onclick = () => { sub = x; render(); }; chips.appendChild(b); });
+    t.appendChild(chips);
+  }
+  const right = document.createElement("div"); right.className = "seg-wrap";
+  const seg = document.createElement("div"); seg.className = "seg";
+  [["relevant", "Relevant"], ["newest", "Newest"], ["az", "A to Z"]].forEach(([k, l]) => { const b = document.createElement("button"); b.textContent = l; b.className = sort === k ? "on" : ""; b.onclick = () => { sort = k; render(); }; seg.appendChild(b); });
+  const lay = document.createElement("div"); lay.className = "seg icon";
+  [["grid", ICON.grid, "Grid"], ["list", ICON.rows, "List"]].forEach(([k, ic, l]) => { const b = document.createElement("button"); b.innerHTML = ic; b.setAttribute("aria-label", l + " view"); b.className = layout === k ? "on" : ""; b.onclick = () => { layout = k; store.set("rjl.scripts.layout", k); render(); }; lay.appendChild(b); });
+  right.appendChild(seg); right.appendChild(lay); t.appendChild(right);
+  $("#view").appendChild(t);
+}
+function sorted(items) {
+  if (sort === "newest") return items.slice().sort((a, b) => b.updated.localeCompare(a.updated) || a.name.localeCompare(b.name));
+  if (sort === "az") return items.slice().sort((a, b) => a.name.localeCompare(b.name));
+  return items;
+}
+function block(items, opts) {
+  const v = $("#view");
+  if (!items.length) { const e = document.createElement("p"); e.className = "empty"; e.textContent = (opts && opts.empty) || "Nothing here yet."; v.appendChild(e); return; }
+  if (layout === "list" && !(opts && opts.forceGrid)) {
+    const groups = (opts && opts.groupBy) ? [...new Set(items.map((s) => s[opts.groupBy]))] : [null];
+    const box = document.createElement("div"); box.className = "rows";
+    groups.forEach((g) => { const these = g === null ? items : items.filter((s) => s[opts.groupBy] === g);
+      if (g !== null) { const gh = document.createElement("div"); gh.className = "rgroup"; gh.innerHTML = "<span></span><small></small>"; gh.firstChild.textContent = g; gh.lastChild.textContent = these.length; box.appendChild(gh); }
+      these.forEach((s) => box.appendChild(row(s))); });
+    v.appendChild(box);
+  } else { const g = document.createElement("div"); g.className = "grid"; items.forEach((s) => g.appendChild(card(s))); v.appendChild(g); }
+  list = list.concat(items);
+}
+function matches(s, q) { return (s.name + " " + s.alias + " " + s.cat + " " + s.sub + " " + s.tf + " " + s.desc + " " + s.concepts.join(" ") + " " + s.file).toLowerCase().includes(q); }
+function shuffled(arr) { const r = rng(shuffleSeed * 7919), a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function note(html) { const n = document.createElement("div"); n.className = "vnote"; n.innerHTML = html; $("#view").appendChild(n); }
+
+function families() {
+  const g = document.createElement("div"); g.className = "fams";
+  CATS.forEach((c) => { const b = document.createElement("button"); b.className = "fam"; const n = SCRIPTS.filter((s) => s.cat === c).length;
+    b.innerHTML = ICON[CAT_ICON[c]] + "<span><b></b><small></small></span>"; b.querySelector("b").textContent = c; b.querySelector("small").textContent = plural(n) + " · " + CAT_LINE[c];
+    b.onclick = () => go("cat:" + c); g.appendChild(b); });
+  $("#view").appendChild(g);
+}
+function conceptList() {
+  const box = document.createElement("div"); box.className = "rows";
+  CONCEPTS.forEach(([c, n]) => { const b = document.createElement("button"); b.className = "row concept";
+    const names = SCRIPTS.filter((s) => s.concepts.includes(c)).map((s) => s.alias).join(" · ");
+    b.innerHTML = "<span class='rname'><b></b><small></small></span><span class='rplace'></span>" + ICON.chev;
+    b.querySelector("b").textContent = c; b.querySelector("small").textContent = names; b.querySelector(".rplace").textContent = plural(n);
+    b.onclick = () => go("concept:" + c); box.appendChild(b); });
+  $("#view").appendChild(box);
+}
+
+function render() {
+  const v = $("#view"); v.innerHTML = ""; list = [];
+  if (query) {
+    const words = query.split(/\s+/).filter(Boolean); const res = SCRIPTS.filter((s) => words.every((w) => matches(s, w)));
+    head("Results", plural(res.length) + " for “" + query + "”"); tools({});
+    block(sorted(res), { empty: "No scripts match that search. Try a concept like FVG, CRT, delta or RSI." });
+  } else if (view === "discover") {
+    const feat = FEATURED.map(byFile).filter(Boolean);
+    head("Start Here", "The core of the playbook"); block(feat, { forceGrid: true });
+    head("Families", CATS.length + " families"); families();
+    const b = document.createElement("button"); b.className = "act"; b.innerHTML = ICON.shuffle + "<span>Shuffle</span>"; b.onclick = () => { shuffleSeed++; render(); };
+    head("More to Explore", plural(SCRIPTS.length - feat.length), b); block(shuffled(SCRIPTS.filter((s) => !FEATURED.includes(s.file))), { forceGrid: true });
+  } else if (view === "concepts") {
+    head("Concepts", CONCEPTS.length + " concepts across " + plural(SCRIPTS.length)); conceptList();
+  } else if (view.startsWith("concept:")) {
+    const c = view.slice(8); const items = SCRIPTS.filter((s) => s.concepts.includes(c));
+    const back = document.createElement("button"); back.className = "act"; back.textContent = "All Concepts"; back.onclick = () => go("concepts");
+    head(c, plural(items.length), back); tools({}); block(sorted(items), { groupBy: "cat" });
+  } else if (view === "all") {
+    head("All Scripts", plural(SCRIPTS.length)); tools({}); block(sorted(SCRIPTS), { groupBy: "cat" });
+  } else if (view === "fav") {
+    head("Favorites", plural(favs.size)); tools({}); block(sorted(SCRIPTS.filter((s) => favs.has(s.file))), { empty: "Star a script to keep it here." });
+  } else if (view === "recent") {
+    head("Recently Viewed", plural(recent.length)); block(recent.map(byFile).filter(Boolean), { empty: "Scripts you open show up here." });
+  } else if (view === "ok" || view === "beta") {
+    const items = SCRIPTS.filter((s) => s.status === view);
+    head(view === "ok" ? "Verified" : "Beta", view === "ok" ? "Compiled and running on my charts" : "Newer scripts that may need a fix after the first compile"); tools({}); block(sorted(items), { groupBy: "cat" });
+  } else if (view.startsWith("cat:")) {
+    const c = view.slice(4); const all = SCRIPTS.filter((s) => s.cat === c); const subs = [...new Set(all.map((s) => s.sub))];
+    if (!subs.includes(sub)) sub = "All";
+    head(c, plural(all.length)); tools({ subs }); if (CAT_NOTES[c]) note(CAT_NOTES[c]);
+    block(sorted(sub === "All" ? all : all.filter((s) => s.sub === sub)), { groupBy: "sub" });
+  }
+  if (!selected || (list.length && !list.includes(selected))) selected = list[0] || selected || SCRIPTS[0];
+  markSel(); renderSide(); renderDetail();
+  $("#keysCount").textContent = SCRIPTS.length + " scripts · updated " + fmtDate(SCRIPTS.map((s) => s.updated).sort().pop());
+}
+function markSel() { document.querySelectorAll(".card, .row[data-file]").forEach((el) => el.classList.toggle("sel", !!selected && el.dataset.file === selected.file)); }
+
+// ---------------------------------------------------------------- details
+function renderDetail() {
+  const d = $("#detail"); const s = selected; if (!s) { d.innerHTML = ""; return; }
+  d.innerHTML = '<div class="dprev"></div><button class="dclose" aria-label="Close details">×</button><div class="dbody">' +
+    '<div class="deyebrow"></div><div class="dname"></div><div class="badges"></div><p class="ddesc"></p>' +
+    '<h5>How It\'s Read</h5><p class="dread"></p>' +
+    '<h5>Defaults</h5><dl class="facts f-def"></dl>' +
+    '<h5>Details</h5><dl class="facts"><dt>Timeframes</dt><dd class="f-tf"></dd><dt>Placement</dt><dd class="f-place"></dd><dt>Lines</dt><dd class="f-lines"></dd><dt>File</dt><dd><code class="f-file"></code></dd></dl>' +
+    (s.data ? '<div class="ddata"></div>' : "") + (s.note ? '<div class="dnote"></div>' : "") +
+    '<h5>Concepts</h5><div class="tags"></div>' +
+    '<details class="how"><summary>How to Add It to TradingView</summary><ol><li>Press <b>Copy Script</b>.</li><li>In TradingView, open the <b>Pine Editor</b>, select everything, and paste.</li><li>Press <b>Save</b>, then <b>Add to chart</b>.</li></ol></details>' +
+    '</div><div class="dacts"><button class="btn primary b-copy">Copy Script <span class="kbd">↵</span></button><button class="btn b-fav"></button><button class="btn b-view">View Code</button><a class="btn b-dl">Download .pine</a></div>';
+  d.querySelector(".dprev").innerHTML = svgFor(s, idx(s));
+  d.querySelector(".deyebrow").textContent = s.cat + " · " + s.sub + " · Updated " + fmtDate(s.updated);
+  d.querySelector(".dname").textContent = s.name;
+  d.querySelector(".badges").innerHTML = (s.status === "ok" ? '<span class="badge ok">Verified</span>' : '<span class="badge beta">Beta</span>') + (s.premium ? '<span class="badge prem">Premium data</span>' : "") + '<span class="badge"></span>';
+  d.querySelector(".badges .badge:last-child").textContent = s.alias;
+  d.querySelector(".ddesc").textContent = s.desc;
+  d.querySelector(".dread").textContent = s.read;
+  const def = d.querySelector(".f-def"); s.defaults.forEach(([k, val]) => { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = val; def.appendChild(dt); def.appendChild(dd); });
+  d.querySelector(".f-tf").textContent = s.tf; d.querySelector(".f-place").textContent = s.place;
+  d.querySelector(".f-lines").textContent = s.lines ? s.lines.toLocaleString() : "…";
+  d.querySelector(".f-file").textContent = s.file + ".pine";
+  if (s.data) d.querySelector(".ddata").textContent = s.data;
+  if (s.note) d.querySelector(".dnote").textContent = s.note;
+  const tags = d.querySelector(".tags"); s.concepts.forEach((c) => { const b = document.createElement("button"); b.className = "tag"; b.textContent = c; b.onclick = () => { closeSheet(); go("concept:" + c); }; tags.appendChild(b); });
+  const fav = d.querySelector(".b-fav"); fav.innerHTML = ICON.star.replace("<svg", '<svg width="16" height="16"') + (favs.has(s.file) ? " Favorited" : " Favorite"); fav.classList.toggle("fav-on", favs.has(s.file));
+  fav.onclick = () => toggleFav(s);
+  d.querySelector(".b-copy").onclick = (e) => copyScript(s, e.currentTarget);
+  d.querySelector(".b-view").onclick = () => openCode(s);
+  const dl = d.querySelector(".b-dl"); dl.href = "/scripts/pine/" + s.file + ".pine"; dl.setAttribute("download", s.file + ".pine");
+  d.querySelector(".dclose").onclick = closeSheet;
+}
+const mobile = () => matchMedia("(max-width: 900px)").matches;
+function select(s, fromClick) {
+  selected = s; markSel();
+  recent = [s.file].concat(recent.filter((f) => f !== s.file)).slice(0, 8); store.set("rjl.scripts.recent", recent);
+  renderDetail(); renderSide();
+  if (fromClick && mobile()) { $("#detail").classList.add("open"); $("#scrim").classList.add("open"); $("#detail").scrollTop = 0; }
+}
+function closeSheet() { $("#detail").classList.remove("open"); $("#scrim").classList.remove("open"); }
+$("#scrim").onclick = closeSheet;
+function toggleFav(s) {
+  favs.has(s.file) ? favs.delete(s.file) : favs.add(s.file); store.set("rjl.scripts.favs", [...favs]);
+  toast(favs.has(s.file) ? s.name + " added to Favorites." : s.name + " removed from Favorites.");
+  if (view === "fav" && !query) render(); else { document.querySelectorAll("[data-file]").forEach((el) => { const on = favs.has(el.dataset.file); const st = el.querySelector(".star"); if (st) { st.classList.toggle("on", on); st.setAttribute("aria-pressed", on); } }); renderDetail(); renderSide(); }
+}
+
+// ---------------------------------------------------------------- code, copy, toast
 async function getCode(file) {
   if (cache[file]) return cache[file];
   const r = await fetch("/scripts/pine/" + file + ".pine", { cache: "no-cache" });
   if (!r.ok) throw new Error("load failed");
-  cache[file] = await r.text();
-  return cache[file];
+  return (cache[file] = await r.text());
 }
-
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; }
   catch (e) {
-    const ta = document.createElement("textarea");
-    ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
-    let ok = false; try { ok = document.execCommand("copy"); } catch (_) {}
-    ta.remove(); return ok;
+    const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length); let ok = false; try { ok = document.execCommand("copy"); } catch (_) {} ta.remove(); return ok;
   }
 }
-
-function toast(msg) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600);
-}
-
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2400); }
 async function copyScript(s, btn) {
   try {
-    const code = await getCode(s.file);
-    const ok = await copyText(code);
-    if (!ok) throw new Error("copy failed");
-    if (btn) { const old = btn.textContent; btn.textContent = "Copied ✓"; btn.classList.add("done"); setTimeout(() => { btn.textContent = old; btn.classList.remove("done"); }, 1800); }
+    const ok = await copyText(await getCode(s.file)); if (!ok) throw new Error("copy failed");
+    if (btn) { const old = btn.innerHTML; btn.textContent = "Copied"; btn.classList.add("done"); setTimeout(() => { btn.innerHTML = old; btn.classList.remove("done"); }, 1600); }
     toast(s.name + " copied. Paste it into the Pine Editor.");
-  } catch (e) { toast("Couldn't copy. Use View code instead."); }
+  } catch (e) { toast("Couldn't copy. Open View Code and copy from there."); }
 }
-
 async function openCode(s) {
-  $("#mTitle").textContent = s.name;
-  $("#mDl").href = "/scripts/pine/" + s.file + ".pine";
-  $("#mDl").setAttribute("download", s.file + ".pine");
-  $("#mCode").textContent = "Loading…";
-  $("#modal").classList.add("open");
-  document.body.style.overflow = "hidden";
+  $("#mTitle").textContent = s.name; $("#mDl").href = "/scripts/pine/" + s.file + ".pine"; $("#mDl").setAttribute("download", s.file + ".pine");
+  $("#mCode").textContent = "Loading…"; $("#modal").classList.add("open");
   $("#mCopy").onclick = () => copyScript(s, $("#mCopy"));
   try { $("#mCode").textContent = await getCode(s.file); } catch (e) { $("#mCode").textContent = "Couldn't load this script."; }
 }
-function closeCode() { $("#modal").classList.remove("open"); document.body.style.overflow = ""; }
+function closeCode() { $("#modal").classList.remove("open"); }
 $("#mClose").onclick = closeCode;
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeCode(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCode(); });
 
-function card(s) {
-  const el = document.createElement("article");
-  el.className = "glass sc"; el.tabIndex = 0;
-  el.setAttribute("aria-label", s.name + ": copy script");
-  el.innerHTML =
-    '<div class="sc-top"><span class="sc-short"></span><div class="badges">' +
-      (s.status === "ok" ? '<span class="badge ok">Verified</span>' : '<span class="badge beta">Beta</span>') +
-      (s.premium ? '<span class="badge prem">Premium</span>' : "") +
-    '</div></div>' +
-    '<div class="sc-name"></div><div class="sc-desc"></div>' +
-    '<div class="sc-meta"><span class="m-tf"></span><span class="m-lines"></span></div>' +
-    (s.note ? '<div class="sc-note"></div>' : "") +
-    (s.data ? '<div class="sc-data"></div>' : "") +
-    '<div class="sc-actions"><button class="btn primary b-copy">Copy</button><button class="btn b-view">View code</button>' +
-    '<a class="btn b-dl">Download</a></div>';
-  el.querySelector(".sc-short").textContent = s.short;
-  el.querySelector(".sc-name").textContent = s.name;
-  el.querySelector(".sc-desc").textContent = s.desc;
-  el.querySelector(".m-tf").textContent = "⏱ " + s.tf;
-  el.querySelector(".m-lines").textContent = s.lines ? s.lines + " lines" : "";
-  if (s.note) el.querySelector(".sc-note").textContent = s.note;
-  if (s.data) el.querySelector(".sc-data").textContent = s.data;
-  const dl = el.querySelector(".b-dl");
-  dl.href = "/scripts/pine/" + s.file + ".pine"; dl.setAttribute("download", s.file + ".pine");
-  const cp = el.querySelector(".b-copy");
-  el.addEventListener("click", (e) => {
-    if (e.target.closest(".b-view")) { openCode(s); return; }
-    if (e.target.closest(".b-dl")) return;
-    copyScript(s, cp);
-  });
-  el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); copyScript(s, cp); } });
-  return el;
-}
+// ---------------------------------------------------------------- keyboard and search
+$("#q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); render(); });
+document.addEventListener("keydown", (e) => {
+  const typing = e.target.matches("input, textarea");
+  if (e.key === "Escape") { if ($("#modal").classList.contains("open")) return closeCode(); if ($("#detail").classList.contains("open")) return closeSheet(); if (typing) { e.target.blur(); return; } }
+  if ((e.key === "/" && !typing) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); $("#q").focus(); $("#q").select(); return; }
+  if ($("#modal").classList.contains("open") || !selected) return;
+  if (typing && !["ArrowDown", "Enter"].includes(e.key)) return;
+  const gridEl = layout === "grid" || view === "discover" ? document.querySelector(".grid") : null; const cols = gridEl ? Math.max(1, getComputedStyle(gridEl).gridTemplateColumns.split(" ").length) : 1;
+  const i = list.indexOf(selected);
+  const move = (d) => { e.preventDefault(); const n = list[Math.max(0, Math.min(list.length - 1, (i < 0 ? 0 : i) + d))]; if (n) { select(n); const el = document.querySelector('[data-file="' + n.file + '"]'); if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); } } };
+  if (e.key === "ArrowRight") move(1); else if (e.key === "ArrowLeft") move(-1);
+  else if (cols === 1 && e.key === "ArrowDown" && !typing) move(1); else if (cols === 1 && e.key === "ArrowUp") move(-1);
+  else if (e.key === "ArrowDown") { if (typing) e.target.blur(); move(cols); } else if (e.key === "ArrowUp") move(-cols);
+  else if (e.key === "Enter") { e.preventDefault(); copyScript(selected, document.querySelector(".b-copy")); }
+  else if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey) toggleFav(selected);
+  else if (e.key.toLowerCase() === "v" && !e.metaKey && !e.ctrlKey) openCode(selected);
+});
 
-function render() {
-  const g = $("#groups"); g.innerHTML = "";
-  let shown = 0;
-  CATS.forEach((c) => {
-    if (cat !== "All" && cat !== c) return;
-    const list = SCRIPTS.filter((s) => s.cat === c && (!q || (s.name + " " + s.short + " " + s.desc + " " + s.tf).toLowerCase().includes(q)));
-    if (!list.length) return;
-    shown += list.length;
-    const h = document.createElement("h2"); h.className = "group-title";
-    h.innerHTML = '<span></span><small></small>';
-    h.firstChild.textContent = c; h.lastChild.textContent = list.length + (list.length === 1 ? " script" : " scripts");
-    const grid = document.createElement("div"); grid.className = "grid";
-    list.forEach((s) => grid.appendChild(card(s)));
-    g.appendChild(h);
-    if (CAT_NOTES[c]) { const n = document.createElement("div"); n.className = "glass cat-note"; n.innerHTML = CAT_NOTES[c]; g.appendChild(n); }
-    g.appendChild(grid);
-  });
-  $("#empty").style.display = shown ? "none" : "block";
-}
-
-function chips() {
-  const box = $("#chips");
-  ["All"].concat(CATS).forEach((c) => {
-    const b = document.createElement("button");
-    b.className = "chip" + (c === cat ? " on" : ""); b.textContent = c;
-    b.onclick = () => { cat = c; box.querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === b)); render(); };
-    box.appendChild(b);
-  });
-}
-$("#search").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); render(); });
-
-$("#statCount").textContent = SCRIPTS.length;
-$("#statOk").textContent = SCRIPTS.filter((s) => s.status === "ok").length;
-$("#yr").textContent = new Date().getFullYear();
-chips(); render();
-
-// line counts (loads each file once; also warms the copy cache)
-Promise.all(SCRIPTS.map((s) => getCode(s.file).then((t) => { s.lines = t.split("\n").length; }).catch(() => {})))
-  .then(() => { $("#statLines").textContent = SCRIPTS.reduce((a, s) => a + (s.lines || 0), 0).toLocaleString(); render(); });
+render();
+// line counts (also warms the copy cache)
+Promise.all(SCRIPTS.map((s) => getCode(s.file).then((t) => { s.lines = t.split("\n").length; }).catch(() => {}))).then(renderDetail);
 </script>
 <script src="/script.js"></script>
 </body>
