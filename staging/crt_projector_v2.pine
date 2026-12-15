@@ -136,6 +136,7 @@ type Crt
     float  legX    = na
     int    oteTouch = na
     bool   oteFired = false
+    string oteSt   = ""
 
 newCrt(string n, int sec) =>
     Crt.new(n, sec, zT = array.new<float>(), zB = array.new<float>(), zK = array.new<string>(), zX = array.new<int>(), cT = array.new<float>(), cB = array.new<float>(), cX = array.new<int>())
@@ -318,6 +319,7 @@ proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1
             c.legX := c.dir == 1 ? math.max(nz(c.legX, high), high) : math.min(nz(c.legX, low), low)
             float rngL  = math.abs(c.legX - c.swX)
             bool  legOk = rngL >= oteMin * atr and not na(c.trig) and (c.dir == 1 ? c.legX > c.trig : c.legX < c.trig)
+            c.oteSt := c.oteFired ? "OTE fired" : not legOk ? "OTE no leg " + str.tostring(c.legX, format.mintick) + "/" + str.tostring(c.swX, format.mintick) + "/" + str.tostring(c.trig, format.mintick) : not na(c.oteTouch) ? "OTE touched" : "OTE armed"
             if oteOn and legOk and not c.oteFired
                 float o618 = c.legX - c.dir * 0.618 * rngL
                 float o786 = c.legX - c.dir * 0.786 * rngL
@@ -646,7 +648,7 @@ if barstate.islast
 var table panel = table.new(position.bottom_right, 1, 4, bgcolor = tblBg, border_color = color.new(txC, 80), border_width = 1)
 
 status(Crt c) =>
-    string s = not c.on ? c.name + " Off" : c.dir == -1 ? c.name + " CRT ▼" : c.dir == 1 ? c.name + " CRT ▲" : c.waiting ? c.name + " Waiting" : c.name + " —"
+    string s = not c.on ? c.name + " Off" : c.dir == -1 ? c.name + " CRT ▼ · " + c.oteSt : c.dir == 1 ? c.name + " CRT ▲ · " + c.oteSt : c.waiting ? c.name + " Waiting" : c.name + " —"
     color  k = not c.on ? color.new(txC, 40) : c.dir == -1 ? dnC : c.dir == 1 ? upC : c.waiting ? #FFB74D : txC
     [s, k]
 
