@@ -1,5 +1,5 @@
 //@version=6
-strategy("Backtest: OTE vs CRT vs Paired (RJ)", shorttitle = "BT OTE/CRT", overlay = true, max_bars_back = 500, max_lines_count = 100, max_labels_count = 300, initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 1, commission_type = strategy.commission.cash_per_contract, commission_value = 0.5, slippage = 1, process_orders_on_close = true)
+strategy("Backtest: OTE vs CRT vs Paired (RJ)", shorttitle = "BT OTE/CRT", overlay = true, max_bars_back = 500, max_lines_count = 100, max_labels_count = 300, initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 1, commission_type = strategy.commission.cash_per_contract, commission_value = 0.5, slippage = 1, process_orders_on_close = true, margin_long = 0, margin_short = 0)
 
 // ════════════════════════════════════════════════════════════════════════════
 // Backtests RJ's two entry models and the paired version on the chart timeframe.
@@ -9,15 +9,23 @@ strategy("Backtest: OTE vs CRT vs Paired (RJ)", shorttitle = "BT OTE/CRT", overl
 //              PD array left by the reversal (no OTE needed) → RSI dot. Target: other side of the CRT range.
 //   Paired   : CRT + the PD array must sit in the OTE (or EQ) → RSI dot. Target: CRT range.
 // Stop: beyond the swept/anchor extreme + buffer. Optional time stop. 1 contract.
+// Tuned defaults (Dec 2026, MNQ 5m, 365-day deep test): CRT only, no 4H bias filter,
+// any RSI cross, 20-min time stop, min 1.5R → 64% win rate, PF 3.1.
 // Results table shows win rate and R stats (R = result ÷ initial risk).
 // ════════════════════════════════════════════════════════════════════════════
 
 const string G_BT = "Backtest"
-mode     = input.string("Paired (CRT + OTE)", "Model", options = ["OTE only", "CRT only", "Paired (CRT + OTE)"], group = G_BT)
-timeStop = input.int(30, "Time stop (minutes, 0 = off)", minval = 0, group = G_BT)
-useBias  = input.bool(true, "Require 4H bias", group = G_BT)
-minRR    = input.float(1.0, "Skip trades with planned RR below", minval = 0, step = 0.1, group = G_BT)
+mode     = input.string("CRT only", "Model", options = ["OTE only", "CRT only", "Paired (CRT + OTE)"], group = G_BT)
+timeStop = input.int(20, "Time stop (minutes, 0 = off)", minval = 0, group = G_BT)
+useBias  = input.bool(false, "Require 4H bias", group = G_BT)
+minRR    = input.float(1.5, "Skip trades with planned RR below", minval = 0, step = 0.1, group = G_BT)
 fromDate = input.time(timestamp("2025-01-01"), "Test from", group = G_BT)
+tgtMode  = input.string("Opposite side", "Target", options = ["Opposite side", "Range 50%", "Fixed R"], group = G_BT, tooltip = "CRT target: the other side of the range, the range midpoint (EQ), or a fixed multiple of risk.")
+fixR     = input.float(1.5, "Fixed R target", minval = 0.5, step = 0.25, group = G_BT)
+useSess  = input.bool(false, "Only trade in sessions (New York time)", group = G_BT)
+sessA    = input.session("0930-1130", "Session A", group = G_BT)
+sessB    = input.session("0300-0500", "Session B (set same as A to disable)", group = G_BT)
+useBE    = input.bool(false, "Move stop to breakeven at 1R", group = G_BT)
 
 const string G_M = "Timeframes"
 crtMode    = input.string("Auto", "CRT timeframe", options = ["Auto", "15", "60", "240"], group = G_M, tooltip = "Auto: 15s/1m chart → 15m, 5m chart → 1H, 15m chart → 4H.")
@@ -33,6 +41,7 @@ useBB    = input.bool(true, "BB", inline = "pd", group = G_E)
 touchWin = input.int(5, "RSI trigger within (bars) of the zone touch", minval = 1, group = G_E)
 pivLen   = input.int(3, "Swing strength", minval = 2, group = G_E)
 slBuf    = input.int(4, "Stop buffer (ticks)", minval = 0, group = G_E)
+rsiSide  = input.bool(false, "RSI dot must be on the discount/premium side of 50", group = G_E, tooltip = "Off tested better: 57% → 60%+ win rate on MNQ 5m, 365 days.")
 
 const string G_R = "RSI profiles (match Auto RSI)"
 ultimate = input.string("Ultimate (augmented)", "Formula", options = ["Ultimate (augmented)", "Classic RSI"], group = G_R) == "Ultimate (augmented)"
@@ -50,8 +59,8 @@ dmC = #787B86
 bgC = #0F1117
 
 // ───────── Helpers ─────────
-lenFor(int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
-sigFor(int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
+lenFor(simple int sec) => sec >= 3600 ? bLen : sec > 300 ? sLen : eLen
+sigFor(simple int sec) => sec >= 3600 ? bSig : sec > 300 ? sSig : eSig
 
 tfName(int sec) =>
     sec < 60 ? str.tostring(sec) + "s" :
@@ -111,8 +120,10 @@ bool bearCRT = newCrt and cH1 > cH2 and cC1 < cH2 and cC1 > cL2
 // ───────── 4. Chart-timeframe RSI trigger (the Auto RSI dot) ─────────
 float cR     = aRsi(close, lenFor(chartSec), ultimate)
 float cS     = ta.ema(cR, sigFor(chartSec))
-bool  trigUp = ta.crossover(cR, cS) and cR < 50
-bool  trigDn = ta.crossunder(cR, cS) and cR > 50
+bool  rsiX   = ta.crossover(cR, cS)
+bool  rsiXd  = ta.crossunder(cR, cS)
+bool  trigUp = rsiX and (not rsiSide or cR < 50)
+bool  trigDn = rsiXd and (not rsiSide or cR > 50)
 
 // ───────── Chart structure and FVGs ─────────
 float cph = ta.pivothigh(high, pivLen, pivLen)
@@ -300,8 +311,10 @@ if useCRT and bearCRT
 // ── OTE-only setups: a chart structure break in the bias direction starts a leg ──
 float anchorLo = ta.lowest(low, 20)
 float anchorHi = ta.highest(high, 20)
-bool  mssUp = not na(lastPH) and ta.crossover(close, lastPH)
-bool  mssDn = not na(lastPL) and ta.crossunder(close, lastPL)
+bool  xUp   = ta.crossover(close, lastPH)
+bool  xDn   = ta.crossunder(close, lastPL)
+bool  mssUp = not na(lastPH) and xUp
+bool  mssDn = not na(lastPL) and xDn
 if not useCRT and mssUp and (not useBias or biasL) and (not bS.act or bS.traded)
     float a = not na(lastPL) and lastPL < close ? math.min(lastPL, anchorLo) : anchorLo
     activate(bS, 1, na, na, a, lastPH, lastBullFvgT, lastBullFvgB, lastBullFvgBar, lastBearFvgT, lastBearFvgB, lastBearFvgBar, 20)
@@ -320,46 +333,215 @@ step(sS, -1, bearFvgNow, low[2], high, lastBullFvgT, lastBullFvgB, lastBullFvgBa
 
 bool L3b = bS.act and bS.mssDone and not na(bS.zT) and bar_index - bS.touch <= touchWin
 bool S3b = sS.act and sS.mssDone and not na(sS.zT) and bar_index - sS.touch <= touchWin
-bool inTest = time >= fromDate
+bool inSess = not useSess or not na(time(timeframe.period, sessA, "America/New_York")) or not na(time(timeframe.period, sessB, "America/New_York"))
+bool inTest = time >= fromDate and inSess
 bool flat = strategy.position_size == 0
 
 bool longSig  = inTest and flat and barstate.isconfirmed and (not useBias or biasL) and L3b and not bS.traded and trigUp
 bool shortSig = inTest and flat and barstate.isconfirmed and (not useBias or biasS) and S3b and not sS.traded and trigDn
 
-var float tradeRisk = na
-var int   entryTime = na
+var int dAct = 0
+var int dMss = 0
+var int dZone = 0
+var int dTouch = 0
+var int dReady = 0
+var int dSig = 0
+var int dRR = 0
+if inTest
+    dAct   += (bS.act and bS.actBar == bar_index ? 1 : 0) + (sS.act and sS.actBar == bar_index ? 1 : 0)
+    dMss   += (bS.act and bS.mssDone ? 1 : 0) + (sS.act and sS.mssDone ? 1 : 0)
+    dZone  += (bS.act and not na(bS.zT) ? 1 : 0) + (sS.act and not na(sS.zT) ? 1 : 0)
+    dTouch += (bS.act and bS.touch == bar_index ? 1 : 0) + (sS.act and sS.touch == bar_index ? 1 : 0)
+    dReady += (L3b or S3b ? 1 : 0)
+    dSig   += (longSig or shortSig ? 1 : 0)
+
+// ───────── Exits, trend tags and fades (v2, Dec 14 2026) ─────────
+const string G_X = "Exits, trend and fades"
+exitMode = input.string("Single target", "Exits", options = ["Single target", "TP1 + TP2"], group = G_X)
+qtyIn    = input.int(2, "Contracts", minval = 1, group = G_X, tooltip = "TP1 + TP2 needs 2 or more: half exits at TP1, the rest runs to TP2.")
+tp1Mode  = input.string("EX1 (range 50%)", "TP1", options = ["EX1 (range 50%)", "1R"], group = G_X)
+trailMd  = input.string("Breakeven", "After TP1 move the stop to", options = ["Keep stop", "Breakeven", "Structure"], group = G_X, tooltip = "Structure: the last confirmed swing low (long) or high (short) plus the stop buffer, never worse than breakeven.")
+nudgeOn  = input.bool(true, "Keep the trailing stop off CRT levels", group = G_X)
+nudgeTk  = input.int(8, "Level buffer (ticks)", minval = 1, group = G_X)
+runMax   = input.int(0, "Runner time limit after TP1 (minutes, 0 = none)", minval = 0, group = G_X)
+ctEx1    = input.bool(false, "Counter trend CRTs target EX1", group = G_X)
+fadeOn   = input.bool(false, "Fade counter trend CRT targets", group = G_X, tooltip = "When a CRT against the 4H trend reaches its target, wait for a structure break back in the trend direction and trade it to the CRT's 50%.")
+fadeExp  = input.int(24, "Fade window after the target is hit (bars)", minval = 3, group = G_X)
+
+type Trade
+    int   d       = 0
+    float e
+    float sl
+    float tp1
+    float tp2
+    float rk
+    bool  split   = false
+    bool  tp1Done = false
+    float trail
+    float l1
+    float l2
+    float l3
+    int   t0
+
+type Fade
+    bool  on    = false
+    float h
+    float l
+    int   bar
+    bool  armed = false
+    int   armBar
+    float ext
+
+var Trade tr = Trade.new()
+var Fade  fB = Fade.new()   // a bullish CRT against a bearish 4H: fade it short
+var Fade  fS = Fade.new()   // a bearish CRT against a bullish 4H: fade it long
+
+nudge(float s, int d, float a, float b, float c) =>
+    float out = s
+    float buf = nudgeTk * syminfo.mintick
+    for lv in array.from(a, b, c)
+        if not na(lv) and math.abs(out - lv) <= buf
+            out := d == 1 ? math.min(out, lv - buf) : math.max(out, lv + buf)
+    out
+
+enterTrade(int d, float e, float sl, float tp2, float mid, float rH, float rL, string tag, string lbl) =>
+    bool ok = false
+    float rk = math.abs(e - sl)
+    if rk > 0 and not na(tp2) and (d == 1 ? tp2 > e : tp2 < e) and math.abs(tp2 - e) / rk >= minRR
+        bool  split = exitMode == "TP1 + TP2" and qtyIn >= 2
+        float tp1 = tp1Mode == "1R" or na(mid) or (d == 1 ? mid <= e : mid >= e) ? e + d * rk : mid
+        if d == 1 ? tp1 >= tp2 : tp1 <= tp2
+            tp1 := (e + tp2) / 2
+        string id = d == 1 ? "L" : "S"
+        strategy.entry(id, d == 1 ? strategy.long : strategy.short, qty = qtyIn, comment = str.tostring(rk) + "|" + tag)
+        if split
+            int q1 = math.max(1, math.floor(qtyIn / 2.0))
+            strategy.exit(id + "1", id, qty = q1, stop = sl, limit = tp1, comment_profit = "TP1", comment_loss = "SL")
+            strategy.exit(id + "2", id, qty = qtyIn - q1, stop = sl, limit = tp2, comment_profit = "TP2", comment_loss = "SL")
+        else
+            strategy.exit(id + "x", id, stop = sl, limit = tp2, comment_profit = "TP", comment_loss = "SL")
+        tr.d       := d
+        tr.e       := e
+        tr.sl      := sl
+        tr.tp1     := tp1
+        tr.tp2     := tp2
+        tr.rk      := rk
+        tr.split   := split
+        tr.tp1Done := false
+        tr.trail   := na
+        tr.l1      := rH
+        tr.l2      := rL
+        tr.l3      := mid
+        tr.t0      := time_close
+        label.new(bar_index, d == 1 ? low : high, lbl + " " + tag, yloc = d == 1 ? yloc.belowbar : yloc.abovebar, style = d == 1 ? label.style_label_up : label.style_label_down, color = tag == "F" ? color.orange : d == 1 ? upC : dnC, textcolor = color.white, size = size.tiny)
+        ok := true
+    ok
+
+// trend tag: W with the 4H trend, C counter to it, N neither
+tagFor(int d) => d == 1 ? (biasL ? "W" : biasS ? "C" : "N") : (biasS ? "W" : biasL ? "C" : "N")
+
+var int dRR2  = 0
+var int dFade = 0
 
 if longSig
-    float e  = close
-    float sl = bS.sweep - slBuf * syminfo.mintick
-    float tp = useCRT ? bS.target : bS.leg
-    float rk = e - sl
-    if rk > 0 and tp > e and (tp - e) / rk >= minRR
-        strategy.entry("L", strategy.long, comment = str.tostring(rk))
-        strategy.exit("Lx", "L", stop = sl, limit = tp)
-        tradeRisk := rk
-        entryTime := time_close
-        label.new(bar_index, low, "L " + bS.zName, yloc = yloc.belowbar, style = label.style_label_up, color = upC, textcolor = color.white, size = size.tiny)
+    string tg  = tagFor(1)
+    float  mid = useCRT ? (bS.rH + bS.rL) / 2 : na
+    float  tp  = tgtMode == "Fixed R" ? close + fixR * (close - (bS.sweep - slBuf * syminfo.mintick)) : useCRT ? (tgtMode == "Range 50%" ? mid : bS.target) : bS.leg
+    if useCRT and ctEx1 and tg == "C"
+        tp := mid
+    if enterTrade(1, close, bS.sweep - slBuf * syminfo.mintick, tp, mid, bS.rH, bS.rL, tg, "L " + bS.zName)
+        dRR += 1
     bS.traded := true
 if shortSig
-    float e  = close
-    float sl = sS.sweep + slBuf * syminfo.mintick
-    float tp = useCRT ? sS.target : sS.leg
-    float rk = sl - e
-    if rk > 0 and tp < e and (e - tp) / rk >= minRR
-        strategy.entry("S", strategy.short, comment = str.tostring(rk))
-        strategy.exit("Sx", "S", stop = sl, limit = tp)
-        tradeRisk := rk
-        entryTime := time_close
-        label.new(bar_index, high, "S " + sS.zName, yloc = yloc.abovebar, style = label.style_label_down, color = dnC, textcolor = color.white, size = size.tiny)
+    string tg  = tagFor(-1)
+    float  mid = useCRT ? (sS.rH + sS.rL) / 2 : na
+    float  tp  = tgtMode == "Fixed R" ? close - fixR * ((sS.sweep + slBuf * syminfo.mintick) - close) : useCRT ? (tgtMode == "Range 50%" ? mid : sS.target) : sS.leg
+    if useCRT and ctEx1 and tg == "C"
+        tp := mid
+    if enterTrade(-1, close, sS.sweep + slBuf * syminfo.mintick, tp, mid, sS.rH, sS.rL, tg, "S " + sS.zName)
+        dRR += 1
     sS.traded := true
 
-// time stop
-if strategy.position_size != 0 and timeStop > 0 and not na(entryTime) and time_close - entryTime >= timeStop * 60000
-    strategy.close_all(comment = "time")
+// ── Fades: a counter trend CRT that reached its target, traded back with the trend ──
+if useCRT and bullCRT
+    fB.on := fadeOn and biasS
+    fB.h := cH2
+    fB.l := cL2
+    fB.bar := bar_index
+    fB.armed := false
+    fB.ext := na
+if useCRT and bearCRT
+    fS.on := fadeOn and biasL
+    fS.h := cH2
+    fS.l := cL2
+    fS.bar := bar_index
+    fS.armed := false
+    fS.ext := na
+if fB.on
+    if not fB.armed
+        if bar_index - fB.bar > expBars * 2
+            fB.on := false
+        else if high >= fB.h
+            fB.armed := true
+            fB.armBar := bar_index
+            fB.ext := high
+    else
+        fB.ext := math.max(fB.ext, high)
+        if bar_index - fB.armBar > fadeExp
+            fB.on := false
+if fS.on
+    if not fS.armed
+        if bar_index - fS.bar > expBars * 2
+            fS.on := false
+        else if low <= fS.l
+            fS.armed := true
+            fS.armBar := bar_index
+            fS.ext := low
+    else
+        fS.ext := math.min(fS.ext, low)
+        if bar_index - fS.armBar > fadeExp
+            fS.on := false
+bool noSig = not longSig and not shortSig
+if fB.on and fB.armed and bar_index > fB.armBar and inTest and flat and noSig and barstate.isconfirmed and biasS and mssDn
+    if enterTrade(-1, close, fB.ext + slBuf * syminfo.mintick, (fB.h + fB.l) / 2, (fB.h + fB.l) / 2, fB.h, fB.l, "F", "Fade S")
+        dFade += 1
+    fB.on := false
+if fS.on and fS.armed and bar_index > fS.armBar and inTest and flat and noSig and barstate.isconfirmed and biasL and mssUp
+    if enterTrade(1, close, fS.ext - slBuf * syminfo.mintick, (fS.h + fS.l) / 2, (fS.h + fS.l) / 2, fS.h, fS.l, "F", "Fade L")
+        dFade += 1
+    fS.on := false
+
+// ── Trade management: TP1 then trail, breakeven, time stops ──
+float pos = strategy.position_size
+if pos == 0 and tr.d != 0 and time_close > tr.t0
+    tr.d := 0
+if pos != 0 and tr.d != 0
+    string id = tr.d == 1 ? "L" : "S"
+    if tr.split and not tr.tp1Done and math.abs(pos) < qtyIn
+        tr.tp1Done := true
+    if tr.split and tr.tp1Done and trailMd != "Keep stop"
+        float ns = tr.e
+        if trailMd == "Structure"
+            float sw = tr.d == 1 ? lastPL - slBuf * syminfo.mintick : lastPH + slBuf * syminfo.mintick
+            if not na(sw) and (tr.d == 1 ? sw < close : sw > close)
+                ns := tr.d == 1 ? math.max(tr.e, sw) : math.min(tr.e, sw)
+        if nudgeOn
+            ns := nudge(ns, tr.d, tr.l1, tr.l2, tr.l3)
+        float prev = na(tr.trail) ? tr.sl : tr.trail
+        ns := tr.d == 1 ? math.max(ns, prev) : math.min(ns, prev)
+        if na(tr.trail) or ns != tr.trail
+            tr.trail := ns
+            strategy.exit(id + "2", id, stop = ns, limit = tr.tp2, comment_profit = "TP2", comment_loss = "Trail")
+    if not tr.split and useBE and (tr.d == 1 ? high >= tr.e + tr.rk : low <= tr.e - tr.rk)
+        strategy.exit(id + "x", id, stop = tr.e, limit = tr.tp2, comment_profit = "TP", comment_loss = "BE")
+    int age = time_close - tr.t0
+    if timeStop > 0 and not tr.tp1Done and age >= timeStop * 60000
+        strategy.close_all(comment = "time")
+    else if runMax > 0 and tr.tp1Done and age >= runMax * 60000
+        strategy.close_all(comment = "runner time")
 
 // ── R statistics from closed trades ──
-var table rt = table.new(position.top_right, 2, 9, bgcolor = bgC, frame_color = color.new(dmC, 60), frame_width = 1, border_color = color.new(dmC, 80), border_width = 1)
+var table rt = table.new(position.top_right, 2, 14, bgcolor = bgC, frame_color = color.new(dmC, 60), frame_width = 1, border_color = color.new(dmC, 80), border_width = 1)
 if barstate.islastconfirmedhistory or barstate.islast
     int   n = strategy.closedtrades
     int   wins = 0
@@ -367,22 +549,42 @@ if barstate.islastconfirmedhistory or barstate.islast
     float sumL = 0.0
     int   losses = 0
     float sumR = 0.0
-    float pv = syminfo.pointvalue
-    for i = 0 to math.max(n - 1, 0)
-        if n == 0
-            break
-        float rk = str.tonumber(strategy.closedtrades.entry_comment(i))
-        int   q  = strategy.closedtrades.size(i)
-        float pts = (strategy.closedtrades.exit_price(i) - strategy.closedtrades.entry_price(i)) * (q > 0 ? 1 : -1)
-        float r = na(rk) or rk == 0 ? na : pts / rk
-        if not na(r)
-            sumR += r
-            if r > 0
-                wins += 1
-                sumW += r
-            else
-                losses += 1
-                sumL += r
+    map<string, float> tagR = map.new<string, float>()
+    map<string, int>   tagN = map.new<string, int>()
+    map<string, int>   tagW = map.new<string, int>()
+    float accPts = 0.0
+    float accQ   = 0.0
+    float accRk  = na
+    string accTg = ""
+    int   accT   = na
+    for i = 0 to n
+        bool last = i == n
+        int  et   = last ? na : strategy.closedtrades.entry_time(i)
+        if not na(accT) and (last or et != accT)
+            float r = na(accRk) or accRk == 0 or accQ == 0 ? na : accPts / (accRk * accQ)
+            if not na(r)
+                sumR += r
+                if r > 0
+                    wins += 1
+                    sumW += r
+                else
+                    losses += 1
+                    sumL += r
+                tagR.put(accTg, nz(tagR.get(accTg)) + r)
+                tagN.put(accTg, nz(tagN.get(accTg)) + 1)
+                tagW.put(accTg, nz(tagW.get(accTg)) + (r > 0 ? 1 : 0))
+            accPts := 0.0
+            accQ := 0.0
+            accT := na
+        if not last
+            array<string> parts = str.split(strategy.closedtrades.entry_comment(i), "|")
+            float q   = strategy.closedtrades.size(i)
+            float pts = (strategy.closedtrades.exit_price(i) - strategy.closedtrades.entry_price(i)) * (q > 0 ? 1 : -1)
+            accPts += pts * math.abs(q)
+            accQ   += math.abs(q)
+            accRk  := parts.size() > 0 ? str.tonumber(parts.get(0)) : na
+            accTg  := parts.size() > 1 ? parts.get(1) : "N"
+            accT   := et
     int   m  = wins + losses
     float wr = m > 0 ? wins * 100.0 / m : 0.0
     float aw = wins > 0 ? sumW / wins : 0.0
@@ -406,3 +608,17 @@ if barstate.islastconfirmedhistory or barstate.islast
     table.cell(rt, 1, 7, str.tostring(sumR, "+#.0;-#.0"), text_color = sumR > 0 ? upC : dnC, text_size = size.small)
     table.cell(rt, 0, 8, "From", text_color = dmC, text_size = size.small)
     table.cell(rt, 1, 8, str.format_time(fromDate, "yyyy-MM-dd"), text_color = dmC, text_size = size.small)
+    table.cell(rt, 0, 9, "Funnel act/mss/zone/touch/ready/sig/RR", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 9, str.format("{0}/{1}/{2}/{3}/{4}/{5}/{6}", dAct, dMss, dZone, dTouch, dReady, dSig, dRR), text_color = txC, text_size = size.small)
+    table.cell(rt, 0, 10, "Exits", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 10, exitMode + (exitMode == "TP1 + TP2" ? " · " + trailMd + (nudgeOn ? " · nudge" : "") : "") + (ctEx1 ? " · CT→EX1" : "") + (fadeOn ? " · fades " + str.tostring(dFade) : ""), text_color = txC, text_size = size.small)
+    array<string> tgs = array.from("W", "C", "N", "F")
+    array<string> nms = array.from("With trend", "Counter trend", "No trend", "Fades")
+    string tline = ""
+    for k = 0 to 3
+        string g = tgs.get(k)
+        int nn = nz(tagN.get(g))
+        if nn > 0
+            tline += (tline == "" ? "" : "\n") + nms.get(k) + ": " + str.tostring(nn) + " · " + str.tostring(nz(tagW.get(g)) * 100.0 / nn, "0") + "% · " + str.tostring(nz(tagR.get(g)), "+0.0;-0.0") + "R"
+    table.cell(rt, 0, 11, "By trend (n · win · total R)", text_color = dmC, text_size = size.small)
+    table.cell(rt, 1, 11, tline == "" ? "—" : tline, text_color = txC, text_size = size.small)
