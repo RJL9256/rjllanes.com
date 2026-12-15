@@ -137,6 +137,7 @@ type Crt
     int    oteTouch = na
     bool   oteFired = false
     string oteSt   = ""
+    string oteNote = ""
 
 newCrt(string n, int sec) =>
     Crt.new(n, sec, zT = array.new<float>(), zB = array.new<float>(), zK = array.new<string>(), zX = array.new<int>(), cT = array.new<float>(), cB = array.new<float>(), cX = array.new<int>())
@@ -199,6 +200,7 @@ proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1
                 c.legX  := c1
                 c.oteTouch := na
                 c.oteFired := false
+                c.oteNote := ""
                 c.obT   := na
                 c.obB   := na
                 // find the sweep extreme inside the sweep candle on the chart
@@ -319,7 +321,7 @@ proc(Crt c, float o2, float h2, float l2, float c2, float o1, float h1, float l1
             c.legX := c.dir == 1 ? math.max(nz(c.legX, high), high) : math.min(nz(c.legX, low), low)
             float rngL  = math.abs(c.legX - c.swX)
             bool  legOk = rngL >= oteMin * atr and not na(c.trig) and (c.dir == 1 ? c.legX > c.trig : c.legX < c.trig)
-            c.oteSt := c.oteFired ? "OTE fired" : not legOk ? "OTE no leg " + str.tostring(c.legX, format.mintick) + "/" + str.tostring(c.swX, format.mintick) + "/" + str.tostring(c.trig, format.mintick) : not na(c.oteTouch) ? "OTE touched" : "OTE armed"
+            c.oteSt := c.oteFired ? "OTE " + c.oteNote : not legOk ? "OTE no leg " + str.tostring(c.legX, format.mintick) + "/" + str.tostring(c.swX, format.mintick) + "/" + str.tostring(c.trig, format.mintick) : not na(c.oteTouch) ? "OTE touched" : "OTE armed"
             if oteOn and legOk and not c.oteFired
                 float o618 = c.legX - c.dir * 0.618 * rngL
                 float o786 = c.legX - c.dir * 0.786 * rngL
@@ -501,6 +503,7 @@ drawOte(Crt c) =>
     float rng = math.abs(c.legX - c.swX)
     float tp  = oteTgt == "Leg extreme (fib 0)" ? c.legX : c.legX + d * 0.27 * rng
     float rr  = math.abs(e - sl) > 0 and (d == 1 ? tp > e : tp < e) ? math.abs(tp - e) / math.abs(e - sl) : na
+    c.oteNote := "@ " + str.tostring(e, format.mintick) + " " + str.tostring(nz(rr), "0.0") + "R" + (na(rr) or rr < minRR ? " skipped (min " + str.tostring(minRR, "0.0") + "R)" : "")
     if d != 0 and not na(rr) and rr >= minRR
         drawIt(c, d, e, sl, tp, rr, "OTE")
 
