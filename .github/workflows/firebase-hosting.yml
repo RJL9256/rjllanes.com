@@ -4,14 +4,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+# Read only: the job checks out the code and deploys with the Firebase key; it never writes to GitHub.
+permissions:
+  contents: read
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      # Actions pinned to exact commits, so a moved tag cannot change what receives the Firebase key.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           channelId: live
           projectId: rjllanes-812a1
